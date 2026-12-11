@@ -1,0 +1,19 @@
+{
+  "name": "채움자격개발원 (CheumEdu) 공식 모바일 웹앱",
+  "short_name": "채움자격개발원",
+  "description": "채움인지교육연구소 부설 채움자격개발원 - 시니어 인지·건강·돌봄·AI 자격증 및 특강 웹앱",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F9FBF9",
+  "theme_color": "#0F766E",
+  "lang": "ko-KR",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

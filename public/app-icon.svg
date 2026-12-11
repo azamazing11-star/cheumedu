@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="cheumGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F766E" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#cheumGrad)" />
+  <path d="M256 108c-72 34-120 98-120 176 0 66 48 118 120 120 72-2 120-54 120-120 0-78-48-142-120-176z" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linejoin="round" />
+  <path d="M256 164v216M256 276l58-48M256 320l-54-44" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

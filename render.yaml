@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: cheumedu
+    runtime: static
+    autoDeploy: false
+    buildCommand: npm install && npm run build:static
+    staticPublishPath: ./out
