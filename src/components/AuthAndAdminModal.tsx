@@ -268,10 +268,12 @@ export default function AuthAndAdminModal({
   const [renderServiceUrl, setRenderServiceUrl] = useState(
     "https://cheumedu.onrender.com"
   );
-  const [renderDeployHook, setRenderDeployHook] = useState("");
+  const [renderDeployHook, setRenderDeployHook] = useState(
+    "https://api.render.com/deploy/srv-dcdl00dg1s2s738u6kp0?key=RXVPudIFPFk"
+  );
   const [renderDeploying, setRenderDeploying] = useState(false);
   const [renderStatus, setRenderStatus] = useState(
-    "수동 배포 대기중 (Render 생성 후 Deploy Hook 입력)"
+    "수동 배포 웹훅 연결됨 (Auto-Deploy OFF · 클릭 시에만 빌드)"
   );
 
   // Admin Lecture Video & Material Upload Manager State
