@@ -63,10 +63,10 @@ export default function HeroSection({
   const visualSlides = {
     certificate: {
       image: "/images/certificate-showcase.jpg",
-      badge: "PQI 공식 등록번호 각인 · 상장형 + PVC 스마트카드 동시 발급",
-      title: "금박 압인 정식 상장형 자격증 & QR 모바일 자격카드",
+      badge: "한국직업능력연구원(PQI) 정식 민간자격등록증 · 상장철 패키지",
+      title: "한국직업능력연구원 정식 등록 민간자격증 & 상장철 패키지",
       subtitle:
-        "한국직업능력연구원 정식 등록번호와 위변조 방지 QR코드가 각인된 품격 있는 실물 패키지를 발송해 드립니다.",
+        "민간자격 등록번호(제2021-002184호 등)가 정식 등재된 공신력 있는 자격증과 모바일 QR 자격카드를 발급합니다.",
     },
     graduate: {
       image: "/images/graduate-success.jpg",
