@@ -23,6 +23,11 @@ export async function POST(request: Request) {
           customCourses: body.customCourses || null,
           uploadedVideos: body.uploadedVideos || [],
           uploadedMaterials: body.uploadedMaterials || [],
+          notices: body.notices || null,
+          siteSettings: body.siteSettings || null,
+          inquiries: body.inquiries || null,
+          issuanceRecords: body.issuanceRecords || null,
+          reviews: body.reviews || null,
         },
         null,
         2
@@ -31,22 +36,19 @@ export async function POST(request: Request) {
     );
 
     try {
-      execSync("git add public/data/admin-state.json", {
+      execSync("git add -A", {
         cwd: process.cwd(),
         stdio: "pipe",
       });
 
-      const status = execSync(
-        "git status --porcelain public/data/admin-state.json",
-        {
-          cwd: process.cwd(),
-          encoding: "utf-8",
-        }
-      );
+      const status = execSync("git status --porcelain", {
+        cwd: process.cwd(),
+        encoding: "utf-8",
+      });
 
       if (status.trim().length > 0) {
         execSync(
-          'git commit -m "Admin web sync: update CheumEdu courses, videos, and materials"',
+          'git commit -m "Admin web sync: update CheumEdu platform, courses, videos, and materials"',
           {
             cwd: process.cwd(),
             stdio: "pipe",

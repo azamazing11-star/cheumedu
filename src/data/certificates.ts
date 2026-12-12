@@ -41,6 +41,67 @@ export interface CurriculumItem {
   hasFreeSample?: boolean;
 }
 
+export interface LectureItem {
+  lectureNo: number;
+  title: string;
+  subtitle?: string;
+  duration: string;
+  durationSeconds?: number;
+  weekLabel?: string;
+  isFreeSample?: boolean;
+}
+
+export interface SiteSettings {
+  orgName: string;
+  orgEngName: string;
+  phone: string;
+  operatingHours: string;
+  scholarshipActive: boolean;
+  topBannerNotice: string;
+  passScore: number;
+}
+
+export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  orgName: "채움자격개발원",
+  orgEngName:
+    "CheumEdu (Cheum Certification Development Institute · 채움인지교육연구소 부설)",
+  phone: "1544-0000",
+  operatingHours: "평일 09:00 ~ 18:00",
+  scholarshipActive: true,
+  topBannerNotice:
+    "채움자격개발원(CheumEdu)은 한국직업능력연구원 등록 민간자격 관리 규정을 준수합니다.",
+  passScore: 60,
+};
+
+export interface AdminInquiryItem {
+  id: string;
+  category: "수강관련문의" | "자격증배송문의" | "입금/결제문의" | "단체수강문의";
+  courseTitle: string;
+  authorName?: string;
+  title: string;
+  content?: string;
+  date: string;
+  status: string;
+  answer: string;
+}
+
+export interface AdminIssuanceRecord {
+  id: string;
+  courseTitle: string;
+  pqiNumber: string;
+  applicantName: string;
+  engName: string;
+  appliedDate: string;
+  status:
+    | "자격심사 중"
+    | "금박압인 제작 및 우체국 등기 발송준비"
+    | "우체국 등기 발송완료"
+    | "자격심사 완료 · 발급 승인";
+  trackingNumber: string;
+  address: string;
+  certificateNo: string;
+}
+
 export interface InstructorInfo {
   name: string;
   role: string;
@@ -90,6 +151,8 @@ export interface CertificateCourse {
     total: number;
   };
   curriculum: CurriculumItem[];
+  lectures?: LectureItem[];
+  hideDefaultMaterial?: boolean;
   instructor: InstructorInfo;
   examInfo: {
     method: string;
@@ -98,6 +161,38 @@ export interface CertificateCourse {
     validity: string;
   };
   sampleQuestions: ExamQuestion[];
+}
+
+export function getCourseLectures(course: CertificateCourse): LectureItem[] {
+  if (Array.isArray(course.lectures) && course.lectures.length > 0) {
+    return course.lectures.map((lec, idx) => ({
+      ...lec,
+      lectureNo: idx + 1,
+    }));
+  }
+
+  const total = Math.max(1, course.lectureCount || 20);
+  const currCount = course.curriculum.length || 1;
+  const perWeek = Math.max(1, Math.ceil(total / currCount));
+
+  return Array.from({ length: total }, (_, idx) => {
+    const lecNo = idx + 1;
+    const weekIdx = Math.min(Math.floor(idx / perWeek), currCount - 1);
+    const weekMod = course.curriculum[weekIdx];
+    const topicIdx = idx % Math.max(1, weekMod?.topics?.length || 1);
+    const topicTitle = weekMod?.topics?.[topicIdx];
+
+    return {
+      lectureNo: lecNo,
+      title: topicTitle
+        ? `${topicTitle}`
+        : `${course.title} 실무 핵심 (${lecNo}차시)`,
+      subtitle: weekMod?.title || `${course.title} 핵심 이론 및 현장 실무`,
+      duration: "",
+      weekLabel: weekMod?.week || `${weekIdx + 1}주차`,
+      isFreeSample: lecNo === 1,
+    };
+  });
 }
 
 export interface SuccessStory {
@@ -271,8 +366,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     topRank: 1,
     popularRank: 1,
     badgeCode: "OB-CHEUM-2026-SBT1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/senior-brain-training.jpg",
     summary:
       "노인에 대한 전문 지식을 바탕으로 인지교육 이론과 두뇌훈련 활동 기법을 연구·기획하여, 어르신의 기억력·집중력·지남력 향상과 치매 예방을 돕는 채움자격개발원 대표 핵심 지도사 과정입니다.",
     coreCompetencies: [
@@ -336,8 +430,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "김채움 수석연구위원",
       role: "노인인지교육학 박사 / 채움인지교육연구소 소장",
       affiliation: "현) 채움인지교육연구소 · 채움자격개발원 대표교수",
-      photoUrl:
-        "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f1.jpg",
       credentials: [
         "시니어 인지통합교육 교보재(인지UP·기억일기장) 개발 총괄",
         "전국 노인복지관·치매안심센터 전문 강사 3,500명 이상 양성",
@@ -373,8 +466,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     topRank: 2,
     popularRank: 2,
     badgeCode: "OB-CHEUM-2026-SHW1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1552674605-db6ffd4facb5?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/senior-healthy-walking.jpg",
     summary:
       "노년기 신체 발달 수준에 맞춘 바른 보행 훈련법과 음악·인지 과제를 접목한 '인지걷기(Dual-Task Walking)' 프로그램을 통해 치매 예방, 심폐 기능 강화 및 낙상 예방을 지도하는 전문가 과정입니다.",
     coreCompetencies: [
@@ -436,8 +528,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "조수아 수석교수",
       role: "운동생리학 박사 / 시니어 보행재활 전문가",
       affiliation: "현) 채움인지교육연구소 건강보행 연구위원",
-      photoUrl:
-        "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f2.jpg",
       credentials: [
         "국민대학교 스포츠건강재활학 박사",
         "전국 지자체 보건소·노인복지관 건강걷기 지도자 연수 출강",
@@ -473,8 +564,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     topRank: 3,
     popularRank: 3,
     badgeCode: "OB-CHEUM-2026-HEM1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/hospital-escort-manager.jpg",
     summary:
       "어르신 및 1인 가구 환자의 자택 출발부터 병원 접수·진료 동행·검사 안내·수납·약국 처방전 수령 및 안전한 귀가 리포팅까지 원스톱으로 지원하는 고령사회 핵심 일자리 자격증반입니다.",
     coreCompetencies: [
@@ -524,8 +614,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "문유숙 지도교수",
       role: "보건의료행정 박사 / 병원동행 표준 매뉴얼 총괄",
       affiliation: "현) 채움자격개발원 돌봄·메디컬 학부장",
-      photoUrl:
-        "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f3.jpg",
       credentials: ["연세대학교 보건대학원 석·박사", "지자체 병원안심동행 매니저 직무교육 자문위원"],
       message: "보호자가 안심하고 어르신을 맡길 수 있는 신뢰의 병원동행 전문가를 양성합니다.",
     },
@@ -556,8 +645,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.95,
     popularRank: 4,
     badgeCode: "OB-CHEUM-2026-DCM1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1581579438747-1dc8d17bbce4?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/daily-care-manager.jpg",
     summary:
       "돌봄이 필요한 중장년, 독거 어르신, 장애인 및 취약계층을 대상으로 재가 일상생활 지원(식사·위생·가사·외출 동행), 정서적 말벗 지지 및 지역 복지 자원 연계를 수행하는 실무 중심 돌봄 자격증반입니다.",
     coreCompetencies: [
@@ -606,8 +694,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "손민영 전임교수",
       role: "사회복지학 박사 / 통합돌봄 실무 자문위원",
       affiliation: "현) 채움인지교육연구소 복지돌봄 수석교수",
-      photoUrl:
-        "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f4.jpg",
       credentials: ["숭실대학교 사회복지학 박사", "지자체 일상돌봄 및 노인맞춤돌봄 직무교육 총괄"],
       message: "따뜻한 돌봄에 체계적인 실무 전문성을 더해 지역사회에서 꼭 필요한 일상돌봄매니저로 키워드립니다.",
     },
@@ -638,8 +725,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.96,
     popularRank: 5,
     badgeCode: "OB-CHEUM-2026-WLC1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/wellbeing-laughter-coach.jpg",
     summary:
       "웃음치료와 건강체조를 접목한 참여형 웰빙 프로그램을 기획·운영하여 어르신과 직장인의 우울감 감소, 스트레스 해소, 기억력·집중력 향상 및 유쾌한 소통 리더십을 발휘하는 지도사 과정입니다.",
     coreCompetencies: [
@@ -688,8 +774,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "안하윤 수석교수",
       role: "행복소통학 박사 / 대한민국 웰빙웃음 마스터",
       affiliation: "현) 채움인지교육연구소 힐링소통 주임교수",
-      photoUrl:
-        "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f2.jpg",
       credentials: ["전국 지자체·복지관·병원 힐링 웃음특강 1,200회 이상 출강"],
       message: "한 번의 유쾌한 웃음이 마음을 열고 건강을 깨웁니다. 현장에서 박수받는 매력적인 강사로 데뷔시켜 드립니다.",
     },
@@ -719,8 +804,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     studentCount: 9840,
     rating: 4.95,
     badgeCode: "OB-CHEUM-2026-CIP1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1513364776144-60967b0f800f?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/cognitive-integrated-play.jpg",
     summary:
       "미술·음악·보드게임·손유희·언어 놀이를 하나의 인지통합 회기로 결합하여, 어르신이 놀이처럼 즐기면서 자연스럽게 전두엽과 소근육을 자극하도록 이끄는 전문 지도사 과정입니다.",
     coreCompetencies: [
@@ -769,8 +853,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "이유리 지도교수",
       role: "교육심리학 박사 / 인지놀이 교구 연구위원",
       affiliation: "현) 채움인지교육연구소 수석연구원",
-      photoUrl:
-        "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f4.jpg",
       credentials: ["인지통합놀이 매뉴얼 및 시니어 교구 30여 종 공동 개발"],
       message: "어르신들이 다음 수업 날을 손꼽아 기다리게 만드는 즐거운 인지통합놀이 노하우를 전수합니다.",
     },
@@ -800,8 +883,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     studentCount: 10320,
     rating: 4.94,
     badgeCode: "OB-CHEUM-2026-SRI1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/silver-recreation.jpg",
     summary:
       "경로당, 노인복지관, 요양시설, 지역축제 등에서 어르신들의 신체 활력과 공동체 화합을 이끌어내는 실버 레크리에이션, 율동 체조, 팀 게임 및 행사 진행 기술을 마스터하는 과정입니다.",
     coreCompetencies: [
@@ -850,8 +932,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "한동진 전임교수",
       role: "여가레크리에이션학 석사 / 베테랑 이벤트 디렉터",
       affiliation: "현) 한국실버레크리에이션협회 수석강사",
-      photoUrl:
-        "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m1.jpg",
       credentials: ["지자체 경로당 순회 프로그램 및 복지관 행사 2,000회 이상 진행"],
       message: "초보자도 단숨에 무대를 장악하고 어르신들의 박수를 끌어내는 검증된 실전 레퍼토리를 드립니다.",
     },
@@ -881,8 +962,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     studentCount: 9120,
     rating: 4.95,
     badgeCode: "OB-CHEUM-2026-ECA1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/elderly-cognitive-activity.jpg",
     summary:
       "장기요양기관(주간보호센터·요양원) 및 치매안심센터의 평가 기준에 맞춘 체계적인 노인 인지활동 프로그램 기획, 개인별 인지 활동 기록지 작성 및 맞춤형 인지 자극 활동을 지도하는 과정입니다.",
     coreCompetencies: [
@@ -931,8 +1011,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "이서연 전임교수",
       role: "노인복지학 박사 / 장기요양 프로그램 자문위원",
       affiliation: "현) 채움인지교육연구소 전임교수",
-      photoUrl:
-        "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f1.jpg",
       credentials: ["장기요양기관 인지프로그램 컨설팅 200여 곳 수행"],
       message: "요양시설과 주간보호센터에서 가장 필요로 하는 실무 중심 노인인지활동 운영법을 완벽히 정리해 드립니다.",
     },
@@ -962,8 +1041,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     studentCount: 7850,
     rating: 4.96,
     badgeCode: "OB-CHEUM-2026-KTP1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/korean-traditional-play.jpg",
     summary:
       "어르신들이 어린 시절부터 친숙하게 즐겼던 윷놀이, 비석치기, 투호, 고누놀이, 실뜨기, 딱지치기 등 한국 전래놀이를 치매예방 인지자극과 1·3세대 통합 교육 프로그램으로 재탄생시켜 지도하는 과정입니다.",
     coreCompetencies: [
@@ -1012,8 +1090,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "정양형 전임교수",
       role: "전통문화교육학 석사 / 전래놀이 명인",
       affiliation: "현) 한국전래놀이인지교육연구소 소장",
-      photoUrl:
-        "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m2.jpg",
       credentials: ["전국 교육청·복지관 전래놀이 지도자 양성 15년 경력"],
       message: "어르신의 추억 속에 살아있는 정겨운 전래놀이로 세대를 잇고 치매를 예방하는 보람된 강사가 되어보세요.",
     },
@@ -1044,8 +1121,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.96,
     popularRank: 6,
     badgeCode: "OB-CHEUM-2026-SDE1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1508614589041-895b88991e3e?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/senior-drone-edu.jpg",
     summary:
       "실내 안전 교육용 미니 드론 조작과 숫자·색상·단어 인지 카드를 결합하여, 어르신들의 시공간 인지능력·손눈 협응력·집중력을 폭발적으로 높여주는 채움인지교육연구소 특화 4차 산업 시니어 융합 교육 과정입니다.",
     coreCompetencies: [
@@ -1095,8 +1171,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "김종환 수석교수",
       role: "공학박사 / 시니어 융합드론 교육개발 총괄",
       affiliation: "현) 채움인지교육연구소 에듀테크 센터장",
-      photoUrl:
-        "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m3.jpg",
       credentials: ["국가자격 초경량비행장치 지도조종자", "지자체 시니어 드론 인지교육 시범사업 총괄"],
       message: "어르신들이 가장 신기해하고 열광하는 미래형 시니어 드론 인지교육의 선구자가 되어보세요!",
     },
@@ -1127,8 +1202,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.98,
     popularRank: 7,
     badgeCode: "OB-CHEUM-2026-SAI1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/smartphone-ai-class.jpg",
     summary:
       "스마트폰 기본 활용과 키오스크·모바일 뱅킹을 넘어, 스마트폰으로 챗GPT·제미나이 등 생성형 AI를 말로 물어보고 일상·강의안·건강관리·여행계획에 손쉽게 활용하는 시니어·강사 필수 디지털 과정입니다.",
     coreCompetencies: [
@@ -1178,8 +1252,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "전승윤 수석교수",
       role: "디지털 리터러시 수석강사 / AI 교육 전문가",
       affiliation: "현) 채움인지교육연구소 AI디지털 교육팀장",
-      photoUrl:
-        "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m1.jpg",
       credentials: ["지자체 디지털 배움터 및 시니어 스마트폰·AI 특강 500회 이상 진행"],
       message: "어려운 IT 용어 없이 누구나 스마트폰 하나로 똑똑한 AI 비서를 부릴 수 있게 천천히, 쉽게 알려드립니다.",
     },
@@ -1210,8 +1283,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.97,
     popularRank: 8,
     badgeCode: "OB-CHEUM-2026-AIV1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1677442136019-21780ecad995?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/ai-image-video-class.jpg",
     summary:
       "그림을 못 그려도, 영상 편집을 몰라도 생성형 AI 도구를 활용해 고품격 일러스트·포스터·수업 교구 이미지부터 내레이션과 배경음악이 들어간 유튜브·쇼츠 홍보 영상까지 직접 제작하는 실전 과정입니다.",
     coreCompetencies: [
@@ -1260,8 +1332,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "김종환 수석교수",
       role: "공학박사 / 생성형 AI 미디어 크리에이터",
       affiliation: "현) 채움인지교육연구소 에듀테크 센터장",
-      photoUrl:
-        "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m3.jpg",
       credentials: ["AI 영상·이미지 실무 워크숍 200회 이상 진행"],
       message: "상상하던 그림과 영상을 클릭 몇 번으로 현실로 만드는 마법 같은 AI 창작 기술을 손에 쥐어 드립니다.",
     },
@@ -1292,8 +1363,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.96,
     popularRank: 9,
     badgeCode: "OB-CHEUM-2026-EBW1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/ebook-writing-class.jpg",
     summary:
       "내 인생 이야기(시니어 자서전)나 내가 가진 전문 노하우·강의 교안을 기획부터 목차 구성, AI 보조 집필, 표지 디자인, ISBN 발급 및 교보문고·예스24·크몽 전자책 정식 출간까지 4주 만에 완성하는 특강입니다.",
     coreCompetencies: [
@@ -1343,8 +1413,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "오지은 지도교수",
       role: "베스트셀러 저자 / 1인 출판·전자책 코치",
       affiliation: "현) 채움북스 출판교육 디렉터",
-      photoUrl:
-        "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-f3.jpg",
       credentials: ["전자책·종이책 저서 12권 출간", "예비 저자 600명 이상 실제 서점 출간 배출"],
       message: "누구의 인생에도 한 권의 책이 담겨 있습니다. 4주 뒤 서점에 걸린 당신의 첫 책을 만나보세요.",
     },
@@ -1375,8 +1444,7 @@ export const CERTIFICATES: CertificateCourse[] = [
     rating: 4.98,
     popularRank: 10,
     badgeCode: "OB-CHEUM-2026-FHC1",
-    thumbnailUrl:
-      "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=800&q=80",
+    thumbnailUrl: "/images/courses/forest-healing-class.jpg",
     summary:
       "피톤치드와 숲의 오감 자극(시각·청각·후각·촉각)을 활용해 스트레스 호르몬을 낮추고, 나뭇잎·솔방울·열매 등 자연물을 활용한 생태 인지놀이·숲길 명상 프로그램을 기획·진행하는 힐링 특강 과정입니다.",
     coreCompetencies: [
@@ -1420,8 +1488,7 @@ export const CERTIFICATES: CertificateCourse[] = [
       name: "권기진 수석교수",
       role: "산림치유학 박사 / 숲해설·생태치유 전문가",
       affiliation: "현) 채움인지교육연구소 산림치유 자문교수",
-      photoUrl:
-        "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=500&q=80",
+      photoUrl: "/images/instructors/prof-m2.jpg",
       credentials: ["서울대학교 산림과학부 박사", "국립산림치유원 및 지자체 숲체험 프로그램 자문"],
       message: "숲은 가장 크고 따뜻한 교실입니다. 자연의 생명력으로 몸과 마음을 채우는 숲 체험 프로그램을 함께 만들어 갑니다.",
     },
@@ -1446,8 +1513,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "senior-brain-training-1",
     certificateTitle: "시니어 두뇌훈련 지도사 1급",
     pqiNumber: "제2026-002101호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-1.jpg",
     highlightBadge: "채움 교보재 커리큘럼 그대로 복지관 강사 채용 합격",
     quote:
       "채움자격개발원에서 시니어 두뇌훈련 지도사 1급과 인지통합놀이 지도사를 함께 취득했습니다. 현장에서 바로 쓰는 워크북과 12회기 수업안 덕분에 수료 2주 만에 복지관 출강을 시작했어요!",
@@ -1465,8 +1531,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "senior-healthy-walking-1",
     certificateTitle: "시니어 건강걷기 지도사 1급",
     pqiNumber: "제2026-002115호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-2.jpg",
     highlightBadge: "건강걷기 + 시니어 드론교육 복수 취득으로 차별화",
     quote:
       "퇴직 후 건강도 지키고 보람 있는 일을 찾다 시니어 건강걷기와 드론인지 지도사를 취득했습니다. 특히 드론 인지교육은 복지관 담당자분들이 먼저 연락이 올 정도로 반응이 뜨겁습니다.",
@@ -1484,8 +1549,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "hospital-escort-manager-1",
     certificateTitle: "병원동행매니저 1급",
     pqiNumber: "제2026-002130호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-3.jpg",
     highlightBadge: "병원동행매니저 1급 + 일상돌봄매니저 1급 동시 취득",
     quote:
       "병원동행매니저 1급과 일상돌봄매니저 1급을 모바일 웹앱으로 출퇴근길에 수강했습니다. 정식 등록번호가 적힌 상장형 자격증과 카드를 면접 때 보여드렸더니 바로 합격 연락을 받았어요.",
@@ -1503,8 +1567,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "ebook-writing-class",
     certificateTitle: "전자책출판지도사 1급",
     pqiNumber: "제2026-002240호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-4.jpg",
     highlightBadge: "4주 만에 교보문고 전자책 정식 출간 + AI 특강 강사 데뷔",
     quote:
       "스마트폰·AI활용지도사 1급, AI영상·이미지제작사 1급, 전자책출판지도사 1급을 연달아 취득하면서 제 이름으로 된 전자책을 서점에 정식 출간했습니다!",
@@ -1522,8 +1585,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "wellbeing-laughter-coach-1",
     certificateTitle: "웰빙웃음코칭 지도사 1급",
     pqiNumber: "제2026-002158호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-5.jpg",
     highlightBadge: "웃음코칭 + 한국전래놀이 결합 인기 강사 등극",
     quote:
       "어르신들 앞에서 떨리던 마음이 채움자격개발원의 웰빙웃음코칭과 전래놀이 레퍼토리 덕분에 완전히 사라졌습니다. 수업 끝날 때마다 어르신들이 손을 잡아주실 때 가장 행복합니다.",
@@ -1541,8 +1603,7 @@ export const SUCCESS_STORIES: SuccessStory[] = [
     certificateId: "forest-healing-class",
     certificateTitle: "숲체험생태지도사 1급",
     pqiNumber: "제2026-002255호",
-    photoUrl:
-      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=600&q=80",
+    photoUrl: "/images/stories/story-6.jpg",
     highlightBadge: "숲체험생태지도사 1급 + AI영상·이미지제작사 1급 융합",
     quote:
       "주말마다 숲체험생태지도사로 힐링 프로그램을 운영하고, AI영상·이미지제작사 과정에서 배운 기술로 홍보 쇼츠 영상을 직접 만들어 올렸더니 참가 신청이 매주 조기 마감됩니다!",

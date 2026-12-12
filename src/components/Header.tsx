@@ -20,8 +20,13 @@ import {
   ArrowLeft,
   GraduationCap,
   Triangle,
+  LayoutDashboard,
 } from "lucide-react";
-import { ServicePageType } from "@/data/certificates";
+import {
+  DEFAULT_SITE_SETTINGS,
+  ServicePageType,
+  SiteSettings,
+} from "@/data/certificates";
 import { AuthModalMode, UserSession } from "./AuthAndAdminModal";
 
 interface HeaderProps {
@@ -35,6 +40,7 @@ interface HeaderProps {
   onOpenAuthModal: (mode: AuthModalMode) => void;
   onLogout: () => void;
   onOpenPqiVerifier: () => void;
+  siteSettings?: SiteSettings;
 }
 
 export default function Header({
@@ -48,6 +54,7 @@ export default function Header({
   onOpenAuthModal,
   onLogout,
   onOpenPqiVerifier,
+  siteSettings = DEFAULT_SITE_SETTINGS,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -100,6 +107,15 @@ export default function Header({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => onOpenAuthModal("admin-dashboard")}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-extrabold transition-colors shadow-sm"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                <span>통합 관리자 센터</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onOpenAuthModal("course-manager")}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0F766E] hover:bg-teal-700 text-white font-extrabold transition-colors shadow-sm"
               >
@@ -113,7 +129,7 @@ export default function Header({
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition-colors shadow-sm"
               >
                 <Video className="w-3.5 h-3.5" />
-                <span>강의 영상·자료 업로드</span>
+                <span>목차·영상·자료 관리</span>
               </button>
 
               <button
@@ -165,7 +181,7 @@ export default function Header({
               채움인지교육연구소 부설 · PQI 정식등록 기관
             </span>
             <p className="text-slate-200 font-medium tracking-tight hidden sm:block">
-              채움자격개발원(CheumEdu)은 한국직업능력연구원 등록 민간자격 관리 규정을 준수합니다.
+              {siteSettings.topBannerNotice}
             </p>
           </div>
 
@@ -229,7 +245,7 @@ export default function Header({
             <div className="flex flex-col">
               <div className="flex items-center gap-1.5">
                 <span className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                  채움자격개발원
+                  {siteSettings.orgName}
                 </span>
                 <span className="text-[11px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#0F766E]/10 dark:bg-[#10B981]/20 text-[#0F766E] dark:text-[#10B981]">
                   CheumEdu
@@ -389,11 +405,21 @@ export default function Header({
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
+                        onOpenAuthModal("admin-dashboard");
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-indigo-600 text-white text-xs font-extrabold"
+                    >
+                      📊 통합 관리자 센터 (공지·시험·회원·백업)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
                         onOpenAuthModal("lecture-manager");
                       }}
                       className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
                     >
-                      🎬 강의 영상·자료 업로드 관리
+                      🎬 목차·영상·강의자료 관리
                     </button>
                     <button
                       type="button"

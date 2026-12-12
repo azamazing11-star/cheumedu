@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   ShieldCheck,
@@ -28,27 +28,55 @@ import {
   AlertCircle,
   Volume2,
   BadgeCheck,
-} from "lucide-react";
-import {
-  CERTIFICATES,
-  CertificateCourse,
-  SERVICE_MENUS,
-  ServicePageType,
-  SUCCESS_STORIES,
-  SuccessStory,
-} from "@/data/certificates";
-import {
-  UserSession,
-  UploadedLectureVideo,
-  UploadedCourseMaterial,
-} from "./AuthAndAdminModal";
-import {
   Upload,
   Link2,
   FileText,
   Trash2,
   Video,
+  Edit3,
+  Plus,
+  ChevronUp,
+  ChevronDown,
+  ChevronsUp,
+  ChevronsDown,
+  Save,
+  X,
+  RotateCcw,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  ListOrdered,
+  FolderUp,
 } from "lucide-react";
+import {
+  AdminInquiryItem,
+  AdminIssuanceRecord,
+  CertificateCourse,
+  DEFAULT_SITE_SETTINGS,
+  ExamQuestion,
+  LectureItem,
+  SERVICE_MENUS,
+  ServicePageType,
+  SiteSettings,
+  SuccessStory,
+  getCourseLectures,
+} from "@/data/certificates";
+import {
+  AuthModalMode,
+  UserSession,
+  UploadedLectureVideo,
+  UploadedCourseMaterial,
+} from "./AuthAndAdminModal";
+import {
+  detectVideoDurationFromFile,
+  detectVideoDurationFromUrl,
+  formatDurationSeconds,
+  formatTotalCourseDuration,
+  normalizeExternalMaterialUrl,
+  parseDurationToSeconds,
+  parseVideoSource,
+  uploadFilePersistent,
+} from "@/lib/uploadHelper";
 
 interface ServicePagesViewProps {
   courses: CertificateCourse[];
@@ -57,26 +85,32 @@ interface ServicePagesViewProps {
   onSelectCourse: (course: CertificateCourse) => void;
   onNavigatePage: (page: ServicePageType) => void;
   user: UserSession | null;
+  onSaveCourse: (course: CertificateCourse, isNew: boolean) => void;
+  onReorderLectures: (
+    courseId: string,
+    fromIndex: number,
+    toIndex: number
+  ) => void;
   uploadedVideos: UploadedLectureVideo[];
   onSaveVideo: (video: UploadedLectureVideo) => void;
   onDeleteVideo: (courseId: string, lectureNo: number) => void;
   uploadedMaterials: UploadedCourseMaterial[];
   onSaveMaterial: (material: UploadedCourseMaterial) => void;
+  onUpdateMaterial: (material: UploadedCourseMaterial) => void;
   onDeleteMaterial: (id: string) => void;
+  onOpenAdminModal?: (mode: AuthModalMode) => void;
+  siteSettings?: SiteSettings;
+  inquiries: AdminInquiryItem[];
+  onUpdateInquiries: React.Dispatch<React.SetStateAction<AdminInquiryItem[]>>;
+  issuanceHistory: AdminIssuanceRecord[];
+  onUpdateIssuanceHistory: React.Dispatch<
+    React.SetStateAction<AdminIssuanceRecord[]>
+  >;
+  reviewsList: SuccessStory[];
+  onUpdateReviews: React.Dispatch<React.SetStateAction<SuccessStory[]>>;
 }
 
-export interface IssuanceRecord {
-  id: string;
-  courseTitle: string;
-  pqiNumber: string;
-  applicantName: string;
-  engName: string;
-  appliedDate: string;
-  status: "금박압인 제작 및 우체국 등기 발송준비" | "자격심사 완료 · 발급 승인";
-  trackingNumber: string;
-  address: string;
-  certificateNo: string;
-}
+export type IssuanceRecord = AdminIssuanceRecord;
 
 export default function ServicePagesView({
   courses,
@@ -85,21 +119,104 @@ export default function ServicePagesView({
   onSelectCourse,
   onNavigatePage,
   user,
+  onSaveCourse,
+  onReorderLectures,
   uploadedVideos,
   onSaveVideo,
   onDeleteVideo,
   uploadedMaterials,
   onSaveMaterial,
+  onUpdateMaterial,
   onDeleteMaterial,
+  onOpenAdminModal,
+  siteSettings = DEFAULT_SITE_SETTINGS,
+  inquiries,
+  onUpdateInquiries,
+  issuanceHistory,
+  onUpdateIssuanceHistory,
+  reviewsList,
+  onUpdateReviews,
 }: ServicePagesViewProps) {
   // Inline Admin Upload State inside Classroom
   const [inlineVideoType, setInlineVideoType] = useState<"url" | "file">("url");
   const [inlineVideoUrl, setInlineVideoUrl] = useState("");
   const [inlineVideoFile, setInlineVideoFile] = useState<File | null>(null);
   const [inlineLectureTitle, setInlineLectureTitle] = useState("");
+  const [inlineVideoUploading, setInlineVideoUploading] = useState(false);
+  const inlineVideoFileRef = useRef<HTMLInputElement | null>(null);
+
+  const [inlineMaterialType, setInlineMaterialType] = useState<"file" | "url">(
+    "file"
+  );
   const [inlineMaterialTitle, setInlineMaterialTitle] = useState("");
-  const [inlineMaterialFile, setInlineMaterialFile] = useState<File | null>(null);
-  const [inlineAdminMsg, setInlineAdminMsg] = useState("");
+  const [inlineMaterialUrl, setInlineMaterialUrl] = useState("");
+  const [inlineMaterialCategory, setInlineMaterialCategory] = useState<
+    NonNullable<UploadedCourseMaterial["category"]>
+  >("교안 PDF");
+  const [inlineMaterialScope, setInlineMaterialScope] = useState<
+    "course" | "lecture"
+  >("course");
+  const [inlineMaterialFile, setInlineMaterialFile] = useState<File | null>(
+    null
+  );
+  const [inlineMaterialUploading, setInlineMaterialUploading] = useState(false);
+  const inlineMaterialFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Direct Material Room Panel Uploader & Editor State
+  const [showMaterialPanelUploader, setShowMaterialPanelUploader] =
+    useState(false);
+  const [panelMatType, setPanelMatType] = useState<"file" | "url">("file");
+  const [panelMatTitle, setPanelMatTitle] = useState("");
+  const [panelMatUrl, setPanelMatUrl] = useState("");
+  const [panelMatCategory, setPanelMatCategory] = useState<
+    NonNullable<UploadedCourseMaterial["category"]>
+  >("교안 PDF");
+  const [panelMatScope, setPanelMatScope] = useState<"course" | "lecture">(
+    "course"
+  );
+  const [panelMatFile, setPanelMatFile] = useState<File | null>(null);
+  const [panelMatUploading, setPanelMatUploading] = useState(false);
+  const [panelMatMsg, setPanelMatMsg] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const panelMatFileRef = useRef<HTMLInputElement | null>(null);
+
+  const [editingMaterialId, setEditingMaterialId] = useState<string | null>(
+    null
+  );
+  const [editMatTitle, setEditMatTitle] = useState("");
+  const [editMatUrl, setEditMatUrl] = useState("");
+  const [editMatCategory, setEditMatCategory] =
+    useState<NonNullable<UploadedCourseMaterial["category"]>>("교안 PDF");
+
+  // Direct Syllabus (강의 목차) Inline Editor State
+  const [isEditingSyllabus, setIsEditingSyllabus] = useState(false);
+  const [editingLectureNo, setEditingLectureNo] = useState<number | null>(null);
+  const [editLecTitle, setEditLecTitle] = useState("");
+  const [editLecSubtitle, setEditLecSubtitle] = useState("");
+  const [editLecWeek, setEditLecWeek] = useState("1주차");
+  const [editLecFreeSample, setEditLecFreeSample] = useState(false);
+  const [syllabusNotice, setSyllabusNotice] = useState("");
+
+  const [inlineAdminMsg, setInlineAdminMsg] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  // Admin Inline Exam Editor State
+  const [isEditingExam, setIsEditingExam] = useState(false);
+  const [examDraftQuestions, setExamDraftQuestions] = useState<ExamQuestion[]>(
+    selectedCourse.sampleQuestions
+  );
+  const [examEditorMsg, setExamEditorMsg] = useState("");
+
+  // Admin Inline Inquiry Reply Editor State
+  const [replyingInquiryId, setReplyingInquiryId] = useState<string | null>(
+    null
+  );
+  const [replyDraftText, setReplyDraftText] = useState("");
+
   // 1. 수강신청 (Enroll) State
   const [enrolledCourseIds, setEnrolledCourseIds] = useState<string[]>([
     selectedCourse.id,
@@ -134,79 +251,38 @@ export default function ServicePagesView({
     Record<number, number>
   >({
     1: 0,
-    2: 1,
-    3: 0,
-    4: 1,
+    2: 0,
+    3: 1,
+    4: 0,
     5: 0,
   });
   const [examSubmitted, setExamSubmitted] = useState(false);
 
-  // 5. 발급내역 (History) State
-  const [issuanceHistory, setIssuanceHistory] = useState<IssuanceRecord[]>([
-    {
-      id: "ISS-2026-88412",
-      courseTitle: selectedCourse.title,
-      pqiNumber: selectedCourse.pqiNumber,
-      applicantName: user?.name || "홍길동",
-      engName: "HONG GIL DONG",
-      appliedDate: "2026.11.25",
-      status: "금박압인 제작 및 우체국 등기 발송준비",
-      trackingNumber: "우체국 등기 6894-2026-44102",
-      address: "서울특별시 서초구 서초대로 396 (강남빌딩)",
-      certificateNo: "제CheumEdu-2026-09481호",
-    },
-    {
-      id: "ISS-2026-87109",
-      courseTitle: "시니어 두뇌훈련 지도사 1급",
-      pqiNumber: "제2026-002101호",
-      applicantName: user?.name || "홍길동",
-      engName: "HONG GIL DONG",
-      appliedDate: "2026.11.18",
-      status: "자격심사 완료 · 발급 승인",
-      trackingNumber: "우체국 등기 6894-2026-31098 (배송완료)",
-      address: "서울특별시 서초구 서초대로 396 (강남빌딩)",
-      certificateNo: "제CheumEdu-2026-08112호",
-    },
-  ]);
+  // 5. 발급내역 (History) Preview State
   const [showCertificatePreview, setShowCertificatePreview] = useState(false);
 
-  // 6. 합격후기 (Reviews) State
-  const [reviewsList, setReviewsList] =
-    useState<SuccessStory[]>(SUCCESS_STORIES);
+  // 6. 합격후기 (Reviews) Form State
   const [newReviewQuote, setNewReviewQuote] = useState("");
   const [newReviewGoal, setNewReviewGoal] = useState(
     "자격증 취득 후 취업·실무 활용 성공"
   );
   const [reviewPosted, setReviewPosted] = useState(false);
 
-  // 7. 1:1문의 (Inquiry) State
+  // 7. 1:1문의 (Inquiry) Form State
   const [inquiryCategory, setInquiryCategory] = useState<
     "수강관련문의" | "자격증배송문의" | "입금/결제문의" | "단체수강문의"
   >("수강관련문의");
   const [inquiryTitle, setInquiryTitle] = useState("");
   const [inquiryContent, setInquiryContent] = useState("");
-  const [inquiries, setInquiries] = useState([
-    {
-      id: "INQ-102",
-      category: "자격증배송문의",
-      courseTitle: selectedCourse.title,
-      title: "상장형 자격증과 PVC 카드형 자격증이 함께 동봉되어 오나요?",
-      date: "2026.11.24",
-      status: "답변완료",
-      answer:
-        "네, 채움자격개발원에서는 금박 압인이 찍힌 상장형 자격증(고급 네이비 하드케이스 포함)과 QR 진위확인이 가능한 PVC 카드형 자격증을 함께 우체국 안심등기로 발송해 드립니다.",
-    },
-    {
-      id: "INQ-101",
-      category: "수강관련문의",
-      courseTitle: "시니어 두뇌훈련 지도사 1급",
-      title: "모바일로 출퇴근길에 수강하고 시험도 스마트폰으로 볼 수 있나요?",
-      date: "2026.11.20",
-      status: "답변완료",
-      answer:
-        "네, PC와 스마트폰·태블릿 진도율이 100% 실시간 연동되며, 온라인 자격검정 시험 역시 스마트폰이나 PC에서 장소 제약 없이 응시하고 즉시 합격 점수를 확인하실 수 있습니다.",
-    },
-  ]);
+
+  // Sync draft questions & lecture bounds when selectedCourse changes
+  useEffect(() => {
+    setExamDraftQuestions(selectedCourse.sampleQuestions);
+    setIsEditingExam(false);
+    setEditingLectureNo(null);
+    const totalLec = getCourseLectures(selectedCourse).length;
+    setCurrentLectureNo((prev) => (prev > totalLec ? 1 : prev));
+  }, [selectedCourse.id, selectedCourse.sampleQuestions, selectedCourse.lectures?.length]);
 
   // 8. 학습상담 (Counseling) State
   const [counselAge, setCounselAge] = useState<
@@ -453,7 +529,7 @@ export default function ServicePagesView({
                       장학 수강할 자격증 과정 선택 (현재 선택 과정 자동 포함 · 최대 3과목 선택 가능)
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-black/5">
-                      {CERTIFICATES.map((c) => {
+                      {courses.map((c) => {
                         const checked = enrolledCourseIds.includes(c.id);
                         return (
                           <label
@@ -859,7 +935,7 @@ export default function ServicePagesView({
                           10000 + Math.random() * 89999
                         )}호`,
                       };
-                      setIssuanceHistory((prev) => [newRec, ...prev]);
+                      onUpdateIssuanceHistory((prev) => [newRec, ...prev]);
                       setIssuanceSuccess(true);
                     }}
                     className="w-full touch-target py-4 rounded-xl bg-[#0F766E] hover:bg-teal-800 text-white text-base font-extrabold shadow-lg shadow-[#0F766E]/25 flex items-center justify-center gap-2"
@@ -877,30 +953,555 @@ export default function ServicePagesView({
 
         {/* ----------------- PAGE 3: 나의 강의실 (CLASSROOM) ----------------- */}
         {activePage === "classroom" && (() => {
+          const lectures = getCourseLectures(selectedCourse);
+          const totalLectures = lectures.length;
+          const safeCurrentNo = Math.min(Math.max(1, currentLectureNo), totalLectures);
+          const currentLectureItem =
+            lectures.find((l) => l.lectureNo === safeCurrentNo) || lectures[0];
+
           const activeUploadedVideo = uploadedVideos.find(
             (v) =>
               v.courseId === selectedCourse.id &&
-              v.lectureNo === currentLectureNo
+              v.lectureNo === safeCurrentNo
           );
           const courseMaterials = uploadedMaterials.filter(
             (m) => m.courseId === selectedCourse.id
           );
 
-          const getYoutubeEmbedUrl = (url: string): string | null => {
-            try {
-              if (url.includes("youtube.com/embed/")) return url;
-              const match = url.match(
-                /(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/
-              );
-              return match ? `https://www.youtube.com/embed/${match[1]}` : null;
-            } catch {
-              return null;
+          const parsedVideo = activeUploadedVideo
+            ? parseVideoSource(activeUploadedVideo.videoUrl)
+            : null;
+
+          const validCompletedCount = completedLectures.filter(
+            (n) => n >= 1 && n <= totalLectures
+          ).length;
+          const progressPercent = Math.round(
+            (validCompletedCount / Math.max(1, totalLectures)) * 100
+          );
+
+          const getEffectiveLectureDuration = (lec: LectureItem) => {
+            const vid = uploadedVideos.find(
+              (v) =>
+                v.courseId === selectedCourse.id &&
+                v.lectureNo === lec.lectureNo
+            );
+            if (vid?.duration) return vid.duration;
+            if (lec.durationSeconds && lec.durationSeconds > 0) {
+              return formatDurationSeconds(lec.durationSeconds);
+            }
+            if (vid && lec.duration) return lec.duration;
+            return "";
+          };
+
+          const totalVideoSeconds = lectures.reduce((sum, lec) => {
+            const vid = uploadedVideos.find(
+              (v) =>
+                v.courseId === selectedCourse.id &&
+                v.lectureNo === lec.lectureNo
+            );
+            if (vid?.durationSeconds) return sum + vid.durationSeconds;
+            if (vid?.duration) return sum + parseDurationToSeconds(vid.duration);
+            if (lec.durationSeconds) return sum + lec.durationSeconds;
+            return sum;
+          }, 0);
+          const totalVideoTimeLabel =
+            formatTotalCourseDuration(totalVideoSeconds);
+
+          const saveUpdatedLectures = (nextList: LectureItem[], message: string) => {
+            const renumbered = nextList.map((item, idx) => ({
+              ...item,
+              lectureNo: idx + 1,
+            }));
+            const sumSec = renumbered.reduce(
+              (s, l) =>
+                s +
+                (l.durationSeconds ||
+                  (uploadedVideos.some(
+                    (v) =>
+                      v.courseId === selectedCourse.id &&
+                      v.lectureNo === l.lectureNo
+                  )
+                    ? parseDurationToSeconds(l.duration)
+                    : 0)),
+              0
+            );
+            const sumText = formatTotalCourseDuration(sumSec);
+            onSaveCourse(
+              {
+                ...selectedCourse,
+                lectures: renumbered,
+                lectureCount: renumbered.length,
+                duration: sumText
+                  ? `총 ${renumbered.length}강 · ${sumText}`
+                  : selectedCourse.duration.includes("총")
+                  ? selectedCourse.duration.replace(
+                      /총\s*\d+강/,
+                      `총 ${renumbered.length}강`
+                    )
+                  : `총 ${renumbered.length}강`,
+              },
+              false
+            );
+            setSyllabusNotice(message);
+            setTimeout(() => setSyllabusNotice(""), 3200);
+          };
+
+          const startEditLecture = (lec: LectureItem) => {
+            setEditingLectureNo(lec.lectureNo);
+            setEditLecTitle(lec.title);
+            setEditLecSubtitle(lec.subtitle || "");
+            setEditLecWeek(lec.weekLabel || "1주차");
+            setEditLecFreeSample(!!lec.isFreeSample);
+          };
+
+          const handleCommitLectureEdit = () => {
+            if (editingLectureNo === null) return;
+            const trimmedTitle = editLecTitle.trim();
+            if (!trimmedTitle) return;
+            const updated = lectures.map((lec) =>
+              lec.lectureNo === editingLectureNo
+                ? {
+                    ...lec,
+                    title: trimmedTitle,
+                    subtitle: editLecSubtitle.trim(),
+                    weekLabel: editLecWeek.trim() || lec.weekLabel,
+                    isFreeSample: editLecFreeSample,
+                  }
+                : lec
+            );
+            saveUpdatedLectures(
+              updated,
+              `✓ 제${editingLectureNo}강 목차가 즉시 수정·저장되었습니다.`
+            );
+            setEditingLectureNo(null);
+          };
+
+          const handleAddLecture = () => {
+            const nextNo = lectures.length + 1;
+            const newItem: LectureItem = {
+              lectureNo: nextNo,
+              title: `${selectedCourse.title} 신규 강의 (${nextNo}차시)`,
+              subtitle: "핵심 이론 및 현장 실무 적용",
+              duration: "",
+              weekLabel: `${Math.ceil(nextNo / 5)}주차`,
+              isFreeSample: false,
+            };
+            const nextList = [...lectures, newItem];
+            saveUpdatedLectures(
+              nextList,
+              `✓ 제${nextNo}강이 목차에 추가되었습니다. 제목을 바로 수정할 수 있습니다.`
+            );
+            setIsEditingSyllabus(true);
+            startEditLecture(newItem);
+          };
+
+          const handleMoveLectureTo = (fromIdx: number, toIdx: number) => {
+            if (
+              fromIdx === toIdx ||
+              fromIdx < 0 ||
+              toIdx < 0 ||
+              fromIdx >= lectures.length ||
+              toIdx >= lectures.length
+            ) {
+              return;
+            }
+            onReorderLectures(selectedCourse.id, fromIdx, toIdx);
+            if (safeCurrentNo === fromIdx + 1) {
+              setCurrentLectureNo(toIdx + 1);
+            }
+            if (editingLectureNo === fromIdx + 1) {
+              setEditingLectureNo(toIdx + 1);
+            }
+            const label =
+              toIdx === 0
+                ? `✓ 제${fromIdx + 1}강을 맨 위(제1강)로 이동했습니다.`
+                : toIdx === lectures.length - 1
+                ? `✓ 제${fromIdx + 1}강을 맨 아래(제${lectures.length}강)로 이동했습니다.`
+                : `✓ 강의 순서를 변경했습니다. (제${fromIdx + 1}강 → 제${toIdx + 1}강)`;
+            setSyllabusNotice(label);
+            setTimeout(() => setSyllabusNotice(""), 3000);
+          };
+
+          const handleDeleteLecture = (lecNo: number) => {
+            if (lectures.length <= 1) {
+              setSyllabusNotice("⚠️ 최소 1개 이상의 강의 차시가 필요합니다.");
+              setTimeout(() => setSyllabusNotice(""), 3000);
+              return;
+            }
+            if (!confirm(`제${lecNo}강을 목차에서 삭제하시겠습니까?`)) return;
+            const nextList = lectures.filter((l) => l.lectureNo !== lecNo);
+            saveUpdatedLectures(
+              nextList,
+              `✓ 제${lecNo}강이 목차에서 삭제되었습니다.`
+            );
+            if (editingLectureNo === lecNo) setEditingLectureNo(null);
+            if (safeCurrentNo > nextList.length) {
+              setCurrentLectureNo(nextList.length);
             }
           };
 
-          const ytEmbed = activeUploadedVideo
-            ? getYoutubeEmbedUrl(activeUploadedVideo.videoUrl)
-            : null;
+          const handleResetSyllabus = () => {
+            if (!confirm("이 과정의 강의 목차를 기본 커리큘럼 기준으로 초기화하시겠습니까?")) {
+              return;
+            }
+            const nextCourse: CertificateCourse = {
+              ...selectedCourse,
+              lectures: undefined,
+            };
+            onSaveCourse(nextCourse, false);
+            setEditingLectureNo(null);
+            setSyllabusNotice("✓ 기본 강의 목차로 복원되었습니다.");
+            setTimeout(() => setSyllabusNotice(""), 3000);
+          };
+
+          const handleDownloadDefaultGuide = () => {
+            const lines = [
+              `==================================================`,
+              `[${selectedCourse.title}] 표준 핵심 요약 교안`,
+              `등록번호: ${selectedCourse.pqiNumber} | 지도교수: ${selectedCourse.instructor.name}`,
+              `==================================================`,
+              ``,
+              `1. 과정 개요`,
+              selectedCourse.summary,
+              ``,
+              `2. 핵심 실무 역량`,
+              ...selectedCourse.coreCompetencies.map((c, i) => `  ${i + 1}) ${c}`),
+              ``,
+              `3. 주차별 커리큘럼`,
+              ...selectedCourse.curriculum.flatMap((mod) => [
+                `[${mod.week}] ${mod.title} (${mod.duration})`,
+                ...mod.topics.map((t) => `   - ${t}`),
+              ]),
+              ``,
+              `4. 전 차시 강의 목차 (총 ${lectures.length}강)`,
+              ...lectures.map(
+                (l) => `  제${l.lectureNo}강. ${l.title} (${l.duration})`
+              ),
+              ``,
+              `※ 채움자격개발원 (CheumEdu) 무료 제공 표준 교안`,
+            ];
+            const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+              type: "text/plain;charset=utf-8",
+            });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.style.display = "none";
+            a.href = url;
+            a.download = `${selectedCourse.title.replace(/[\\/:*?"<>|]/g, "_")}_표준_핵심_요약_교안.txt`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              if (a.parentNode) document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 10000);
+          };
+
+          const handlePanelMaterialUpload = async (e: React.FormEvent) => {
+            e.preventDefault();
+            setPanelMatMsg(null);
+
+            if (panelMatType === "file") {
+              if (!panelMatFile) {
+                setPanelMatMsg({
+                  type: "err",
+                  text: "업로드할 파일을 먼저 선택해 주세요.",
+                });
+                return;
+              }
+              setPanelMatUploading(true);
+              try {
+                const uploaded = await uploadFilePersistent(
+                  panelMatFile,
+                  "materials"
+                );
+                onSaveMaterial({
+                  id: `MAT-${Date.now()}`,
+                  courseId: selectedCourse.id,
+                  title: panelMatTitle.trim() || uploaded.fileName,
+                  fileName: uploaded.fileName,
+                  fileSize: uploaded.fileSize,
+                  fileUrl: uploaded.url,
+                  sourceType: "file",
+                  category: panelMatCategory,
+                  lectureNo:
+                    panelMatScope === "lecture" ? safeCurrentNo : undefined,
+                  uploadedAt: new Date().toLocaleDateString("ko-KR"),
+                });
+                setPanelMatTitle("");
+                setPanelMatFile(null);
+                if (panelMatFileRef.current) panelMatFileRef.current.value = "";
+                setPanelMatMsg({
+                  type: "ok",
+                  text:
+                    uploaded.warning ||
+                    `✓ [${uploaded.fileName}] 자료가 강의 자료실에 영구 등록되었습니다!`,
+                });
+                setTimeout(() => setPanelMatMsg(null), 4000);
+              } catch (err) {
+                setPanelMatMsg({
+                  type: "err",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "파일 업로드 중 오류가 발생했습니다.",
+                });
+              } finally {
+                setPanelMatUploading(false);
+              }
+            } else {
+              const trimmedUrl = panelMatUrl.trim();
+              if (!trimmedUrl) {
+                setPanelMatMsg({
+                  type: "err",
+                  text: "자료 링크(구글 드라이브, PDF 주소 등)를 입력해 주세요.",
+                });
+                return;
+              }
+              const normalizedUrl = /^https?:\/\//i.test(trimmedUrl)
+                ? trimmedUrl
+                : `https://${trimmedUrl}`;
+              let domainLabel = "외부 링크 자료";
+              try {
+                domainLabel = new URL(normalizedUrl).hostname;
+              } catch {
+                // ignore
+              }
+              onSaveMaterial({
+                id: `MAT-${Date.now()}`,
+                courseId: selectedCourse.id,
+                title: panelMatTitle.trim() || `${selectedCourse.title} 강의 자료`,
+                fileName: domainLabel,
+                fileSize: "링크(URL)",
+                fileUrl: normalizedUrl,
+                sourceType: "url",
+                category: panelMatCategory,
+                lectureNo:
+                  panelMatScope === "lecture" ? safeCurrentNo : undefined,
+                uploadedAt: new Date().toLocaleDateString("ko-KR"),
+              });
+              setPanelMatTitle("");
+              setPanelMatUrl("");
+              setPanelMatMsg({
+                type: "ok",
+                text: "✓ 외부 링크 자료가 강의 자료실에 즉시 등록되었습니다!",
+              });
+              setTimeout(() => setPanelMatMsg(null), 4000);
+            }
+          };
+
+          const handleInlineVideoUpload = async () => {
+            setInlineAdminMsg(null);
+            let vUrl = "";
+            let fName: string | undefined = undefined;
+            let warnText: string | undefined = undefined;
+            let detectedDur: {
+              duration: string;
+              durationSeconds: number;
+              title?: string;
+            } | null = null;
+
+            if (inlineVideoType === "file") {
+              if (!inlineVideoFile) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text: "업로드할 동영상 파일을 먼저 선택해 주세요.",
+                });
+                return;
+              }
+              setInlineVideoUploading(true);
+              try {
+                const [uploaded, durInfo] = await Promise.all([
+                  uploadFilePersistent(inlineVideoFile, "videos"),
+                  detectVideoDurationFromFile(inlineVideoFile),
+                ]);
+                vUrl = uploaded.url;
+                fName = uploaded.fileName;
+                warnText = uploaded.warning;
+                detectedDur = durInfo;
+              } catch (err) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "동영상 업로드 중 오류가 발생했습니다.",
+                });
+                setInlineVideoUploading(false);
+                return;
+              } finally {
+                setInlineVideoUploading(false);
+              }
+            } else {
+              if (!inlineVideoUrl.trim()) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text: "유튜브, 구글 드라이브 또는 동영상 URL을 입력해 주세요.",
+                });
+                return;
+              }
+              vUrl = inlineVideoUrl.trim();
+              setInlineVideoUploading(true);
+              try {
+                detectedDur = await detectVideoDurationFromUrl(vUrl);
+              } finally {
+                setInlineVideoUploading(false);
+              }
+            }
+
+            const finalTitle =
+              inlineLectureTitle.trim() ||
+              currentLectureItem?.title ||
+              detectedDur?.title ||
+              `[${selectedCourse.title}] 제${safeCurrentNo}강 실무 핵심 강의`;
+
+            onSaveVideo({
+              courseId: selectedCourse.id,
+              lectureNo: safeCurrentNo,
+              title: finalTitle,
+              sourceType: inlineVideoType,
+              videoUrl: vUrl,
+              fileName: fName,
+              duration: detectedDur?.duration,
+              durationSeconds: detectedDur?.durationSeconds,
+              updatedAt: new Date().toLocaleTimeString("ko-KR", {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            });
+
+            // Sync custom title if entered
+            if (inlineLectureTitle.trim()) {
+              const nextLectures = lectures.map((l) =>
+                l.lectureNo === safeCurrentNo
+                  ? {
+                      ...l,
+                      title: inlineLectureTitle.trim(),
+                      duration: detectedDur?.duration || l.duration,
+                      durationSeconds:
+                        detectedDur?.durationSeconds ?? l.durationSeconds,
+                    }
+                  : l
+              );
+              onSaveCourse(
+                {
+                  ...selectedCourse,
+                  lectures: nextLectures,
+                  lectureCount: nextLectures.length,
+                },
+                false
+              );
+            }
+
+            setInlineVideoUrl("");
+            setInlineVideoFile(null);
+            setInlineLectureTitle("");
+            if (inlineVideoFileRef.current) inlineVideoFileRef.current.value = "";
+            const durText = detectedDur?.duration
+              ? ` (자동 계산 시간: ${detectedDur.duration})`
+              : "";
+            setInlineAdminMsg({
+              type: "ok",
+              text:
+                warnText ||
+                `✓ 제${safeCurrentNo}강 강의 영상이 상단 플레이어에 즉시 적용되었습니다!${durText}`,
+            });
+            setTimeout(() => setInlineAdminMsg(null), 4500);
+          };
+
+          const handleInlineMaterialUpload = async () => {
+            setInlineAdminMsg(null);
+            if (inlineMaterialType === "file") {
+              if (!inlineMaterialFile) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text: "업로드할 강의 자료 파일을 먼저 선택해 주세요.",
+                });
+                return;
+              }
+              setInlineMaterialUploading(true);
+              try {
+                const uploaded = await uploadFilePersistent(
+                  inlineMaterialFile,
+                  "materials"
+                );
+                onSaveMaterial({
+                  id: `MAT-${Date.now()}`,
+                  courseId: selectedCourse.id,
+                  title: inlineMaterialTitle.trim() || uploaded.fileName,
+                  fileName: uploaded.fileName,
+                  fileSize: uploaded.fileSize,
+                  fileUrl: uploaded.url,
+                  sourceType: "file",
+                  category: inlineMaterialCategory,
+                  lectureNo:
+                    inlineMaterialScope === "lecture"
+                      ? safeCurrentNo
+                      : undefined,
+                  uploadedAt: new Date().toLocaleDateString("ko-KR"),
+                });
+                setInlineMaterialTitle("");
+                setInlineMaterialFile(null);
+                if (inlineMaterialFileRef.current)
+                  inlineMaterialFileRef.current.value = "";
+                setInlineAdminMsg({
+                  type: "ok",
+                  text:
+                    uploaded.warning ||
+                    `✓ [${uploaded.fileName}] 자료가 우측 강의 자료실에 영구 등록되었습니다!`,
+                });
+                setTimeout(() => setInlineAdminMsg(null), 4000);
+              } catch (err) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "자료 업로드 중 오류가 발생했습니다.",
+                });
+              } finally {
+                setInlineMaterialUploading(false);
+              }
+            } else {
+              const trimmedUrl = inlineMaterialUrl.trim();
+              if (!trimmedUrl) {
+                setInlineAdminMsg({
+                  type: "err",
+                  text: "자료 링크(구글 드라이브, PDF 주소 등)를 입력해 주세요.",
+                });
+                return;
+              }
+              const normalizedUrl = /^https?:\/\//i.test(trimmedUrl)
+                ? trimmedUrl
+                : `https://${trimmedUrl}`;
+              let domainLabel = "외부 링크";
+              try {
+                domainLabel = new URL(normalizedUrl).hostname;
+              } catch {
+                // ignore
+              }
+              onSaveMaterial({
+                id: `MAT-${Date.now()}`,
+                courseId: selectedCourse.id,
+                title:
+                  inlineMaterialTitle.trim() || `${selectedCourse.title} 교안 자료`,
+                fileName: domainLabel,
+                fileSize: "링크(URL)",
+                fileUrl: normalizedUrl,
+                sourceType: "url",
+                category: inlineMaterialCategory,
+                lectureNo:
+                  inlineMaterialScope === "lecture" ? safeCurrentNo : undefined,
+                uploadedAt: new Date().toLocaleDateString("ko-KR"),
+              });
+              setInlineMaterialTitle("");
+              setInlineMaterialUrl("");
+              setInlineAdminMsg({
+                type: "ok",
+                text: "✓ 외부 링크 자료가 우측 강의 자료실에 등록되었습니다!",
+              });
+              setTimeout(() => setInlineAdminMsg(null), 4000);
+            }
+          };
 
           return (
           <motion.div
@@ -914,26 +1515,33 @@ export default function ServicePagesView({
                 {/* Video Screen */}
                 <div className="bg-slate-950 text-white p-5 sm:p-7 relative">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                    <span className="px-3 py-1 rounded-full bg-[#0F766E] text-xs font-extrabold">
-                      나의 강의실 · 제{currentLectureNo}강 학습 중
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="px-3 py-1 rounded-full bg-[#0F766E] text-xs font-extrabold">
+                        나의 강의실 · 제{safeCurrentNo}강 학습 중
+                      </span>
+                      {currentLectureItem?.weekLabel && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-200 text-[11px] font-bold">
+                          {currentLectureItem.weekLabel}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-xs text-emerald-300 font-bold">
                       지도교수: {selectedCourse.instructor.name} ·{" "}
                       {activeUploadedVideo
                         ? activeUploadedVideo.sourceType === "file"
-                          ? `업로드 영상 (${activeUploadedVideo.fileName})`
-                          : "외부 링크 연동 영상"
+                          ? `업로드 영상 (${activeUploadedVideo.fileName || "파일"})`
+                          : parsedVideo?.providerLabel || "외부 링크 연동 영상"
                         : "1080p FHD 기본 강의"}
                     </span>
                   </div>
 
-                  {/* Render Real Uploaded Video or YouTube Embed if Present */}
-                  {activeUploadedVideo ? (
+                  {/* Render Real Uploaded Video or YouTube/GoogleDrive/Vimeo Embed if Present */}
+                  {activeUploadedVideo && parsedVideo ? (
                     <div className="space-y-3">
                       <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-white/15">
-                        {ytEmbed ? (
+                        {parsedVideo.kind === "iframe" ? (
                           <iframe
-                            src={ytEmbed}
+                            src={parsedVideo.src}
                             title={activeUploadedVideo.title}
                             className="w-full h-full"
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -941,18 +1549,36 @@ export default function ServicePagesView({
                           />
                         ) : (
                           <video
-                            key={activeUploadedVideo.videoUrl}
-                            src={activeUploadedVideo.videoUrl}
+                            key={parsedVideo.src}
+                            src={parsedVideo.src}
                             controls
+                            onLoadedMetadata={(e) => {
+                              const sec = Math.round(e.currentTarget.duration);
+                              if (
+                                Number.isFinite(sec) &&
+                                sec > 0 &&
+                                activeUploadedVideo &&
+                                activeUploadedVideo.durationSeconds !== sec
+                              ) {
+                                onSaveVideo({
+                                  ...activeUploadedVideo,
+                                  duration: formatDurationSeconds(sec),
+                                  durationSeconds: sec,
+                                });
+                              }
+                            }}
                             className="w-full h-full object-contain"
                           />
                         )}
                       </div>
-                      <div className="flex items-center justify-between text-xs pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
                         <span className="font-extrabold text-white">
-                          {activeUploadedVideo.title}
+                          제{safeCurrentNo}강. {currentLectureItem?.title || activeUploadedVideo.title}
                         </span>
                         <span className="text-emerald-400 font-bold">
+                          {activeUploadedVideo.duration
+                            ? `재생시간 ${activeUploadedVideo.duration} · `
+                            : ""}
                           업로드 시각: {activeUploadedVideo.updatedAt}
                         </span>
                       </div>
@@ -962,17 +1588,17 @@ export default function ServicePagesView({
                       <div className="py-8 text-center space-y-3">
                         <PlayCircle className="w-14 h-14 text-[#10B981] mx-auto animate-pulse" />
                         <h2 className="text-xl sm:text-2xl font-extrabold">
-                          [{selectedCourse.title}] 제{currentLectureNo}강 실무 핵심 강의
+                          [{selectedCourse.title}] 제{safeCurrentNo}강.{" "}
+                          {currentLectureItem?.title || "실무 핵심 강의"}
                         </h2>
                         <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto">
-                          {
+                          {currentLectureItem?.subtitle ||
                             selectedCourse.curriculum[
                               Math.min(
-                                Math.floor((currentLectureNo - 1) / 5),
+                                Math.floor((safeCurrentNo - 1) / 5),
                                 selectedCourse.curriculum.length - 1
                               )
-                            ]?.title
-                          }
+                            ]?.title}
                         </p>
                       </div>
 
@@ -980,7 +1606,11 @@ export default function ServicePagesView({
                       <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-2">
                           <Volume2 className="w-4 h-4 text-[#10B981]" />
-                          <span>12:40 / 25:00 (자동 출석인정 완료)</span>
+                          <span>
+                            {getEffectiveLectureDuration(currentLectureItem)
+                              ? `재생시간 ${getEffectiveLectureDuration(currentLectureItem)} (자동 출석인정)`
+                              : "영상 업로드 시 재생시간이 자동 계산됩니다"}
+                          </span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           {["1.0x", "1.25x", "1.5x", "2.0x"].map((spd) => (
@@ -1006,21 +1636,42 @@ export default function ServicePagesView({
                 {/* Progress Bar & Exam Eligibility Notice */}
                 <div className="p-5 sm:p-6 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex-1 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-extrabold">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
                       <span className="text-slate-800 dark:text-white">
-                        현재 나의 수강 진도율 ({completedLectures.length} / 20강 완료)
+                        현재 나의 수강 진도율 ({validCompletedCount} / {totalLectures}강 완료)
                       </span>
-                      <span className="text-[#0F766E] dark:text-[#10B981] text-sm">
-                        {Math.round((completedLectures.length / 20) * 100)}% 달성 (시험 응시 가능!)
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[#0F766E] dark:text-[#10B981] text-sm">
+                          {progressPercent}% 달성{" "}
+                          {progressPercent >= 80
+                            ? "(시험 응시 가능!)"
+                            : "(80% 이상 시 시험 응시 가능)"}
+                        </span>
+                        {user?.isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCompletedLectures(
+                                validCompletedCount >= totalLectures
+                                  ? [1]
+                                  : lectures.map((l) => l.lectureNo)
+                              )
+                            }
+                            className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200"
+                            title="관리자용 진도율 테스트 토글"
+                          >
+                            {validCompletedCount >= totalLectures
+                              ? "진도초기화"
+                              : "전체완료(테스트)"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-gradient-to-r from-[#0F766E] to-[#10B981] rounded-full transition-all"
                         style={{
-                          width: `${Math.round(
-                            (completedLectures.length / 20) * 100
-                          )}%`,
+                          width: `${Math.min(100, progressPercent)}%`,
                         }}
                       />
                     </div>
@@ -1041,35 +1692,47 @@ export default function ServicePagesView({
               {/* ADMIN ONLY: Direct Inline Lecture Video (File/Link) & Material Upload Box */}
               {user?.isAdmin && (
                 <div className="bento-card p-6 border-2 border-emerald-500/40 bg-emerald-500/[0.03] space-y-5">
-                  <div className="flex items-center justify-between pb-3 border-b border-black/5 dark:border-white/10">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5 dark:border-white/10">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1">
                         <Video className="w-3.5 h-3.5" />
                         최고관리자 전용
                       </span>
                       <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                        [{selectedCourse.title}] 제{currentLectureNo}강 영상 및 강의자료 직접 업로드
+                        [{selectedCourse.title}] 제{safeCurrentNo}강 영상 및 강의자료 직접 업로드
                       </h3>
                     </div>
-                    {activeUploadedVideo && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onDeleteVideo(selectedCourse.id, currentLectureNo)
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 text-xs font-extrabold"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>현재 차시 영상 초기화</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {onOpenAdminModal && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAdminModal("lecture-manager")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                        >
+                          <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>전체 목차·자료 통합 관리</span>
+                        </button>
+                      )}
+                      {activeUploadedVideo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDeleteVideo(selectedCourse.id, safeCurrentNo)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 text-xs font-extrabold"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>현재 차시 영상 초기화</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {/* Left: Upload Lecture Video (File or Link) */}
                     <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-black/10 space-y-3">
-                      <div className="text-xs font-extrabold text-slate-800 dark:text-white flex items-center justify-between">
-                        <span>1. 제{currentLectureNo}강 강의 영상 등록</span>
+                      <div className="text-xs font-extrabold text-slate-800 dark:text-white flex items-center justify-between gap-2">
+                        <span>1. 제{safeCurrentNo}강 강의 영상 등록</span>
                         <div className="flex gap-1">
                           <button
                             type="button"
@@ -1080,7 +1743,7 @@ export default function ServicePagesView({
                                 : "bg-slate-100 dark:bg-slate-800 text-slate-500"
                             }`}
                           >
-                            링크(URL)로 등록
+                            링크(URL) 등록
                           </button>
                           <button
                             type="button"
@@ -1100,77 +1763,124 @@ export default function ServicePagesView({
                         type="text"
                         value={inlineLectureTitle}
                         onChange={(e) => setInlineLectureTitle(e.target.value)}
-                        placeholder={`제${currentLectureNo}강 강의 제목 입력 (선택)`}
+                        placeholder={`제${safeCurrentNo}강 제목 수정 (비우면 기존 목차 제목 유지)`}
                         className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-xs"
                       />
 
                       {inlineVideoType === "url" ? (
-                        <input
-                          type="url"
-                          value={inlineVideoUrl}
-                          onChange={(e) => setInlineVideoUrl(e.target.value)}
-                          placeholder="유튜브 링크(https://youtu.be/...) 또는 동영상 URL 입력"
-                          className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-xs font-mono"
-                        />
+                        <div key="inline-vid-url-wrap" className="space-y-1">
+                          <input
+                            key="inline-vid-url"
+                            type="url"
+                            value={inlineVideoUrl}
+                            onChange={(e) => setInlineVideoUrl(e.target.value)}
+                            placeholder="유튜브 / 구글드라이브 / Vimeo / MP4 주소 입력"
+                            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-xs font-mono"
+                          />
+                          <p className="text-[10px] text-slate-400">
+                            * YouTube(youtu.be, watch, shorts), Google 드라이브 공유링크 자동 재생 지원
+                          </p>
+                        </div>
                       ) : (
-                        <input
-                          type="file"
-                          accept="video/*"
-                          onChange={(e) =>
-                            setInlineVideoFile(e.target.files?.[0] || null)
-                          }
-                          className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-extrabold file:bg-[#0F766E]/10 file:text-[#0F766E]"
-                        />
+                        <div key="inline-vid-file-wrap" className="space-y-1">
+                          <input
+                            key="inline-vid-file"
+                            ref={inlineVideoFileRef}
+                            type="file"
+                            accept="video/*"
+                            onChange={(e) =>
+                              setInlineVideoFile(e.target.files?.[0] || null)
+                            }
+                            className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-extrabold file:bg-[#0F766E]/10 file:text-[#0F766E]"
+                          />
+                          {inlineVideoFile && (
+                            <p className="text-[10px] font-bold text-[#0F766E]">
+                              선택됨: {inlineVideoFile.name} (
+                              {(inlineVideoFile.size / (1024 * 1024)).toFixed(2)} MB)
+                            </p>
+                          )}
+                        </div>
                       )}
 
                       <button
                         type="button"
-                        onClick={() => {
-                          let vUrl = "";
-                          let fName: string | undefined = undefined;
-                          if (inlineVideoType === "file") {
-                            if (!inlineVideoFile) return;
-                            vUrl = URL.createObjectURL(inlineVideoFile);
-                            fName = inlineVideoFile.name;
-                          } else {
-                            if (!inlineVideoUrl.trim()) return;
-                            vUrl = inlineVideoUrl.trim();
-                          }
-                          onSaveVideo({
-                            courseId: selectedCourse.id,
-                            lectureNo: currentLectureNo,
-                            title:
-                              inlineLectureTitle.trim() ||
-                              `[${selectedCourse.title}] 제${currentLectureNo}강 실무 핵심 강의`,
-                            sourceType: inlineVideoType,
-                            videoUrl: vUrl,
-                            fileName: fName,
-                            updatedAt: new Date().toLocaleTimeString("ko-KR", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            }),
-                          });
-                          setInlineVideoUrl("");
-                          setInlineVideoFile(null);
-                          setInlineLectureTitle("");
-                          setInlineAdminMsg(
-                            `✓ 제${currentLectureNo}강 강의 영상이 상단 플레이어에 즉시 적용되었습니다!`
-                          );
-                          setTimeout(() => setInlineAdminMsg(""), 3000);
-                        }}
-                        className="w-full py-2.5 rounded-xl bg-[#0F766E] hover:bg-teal-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                        disabled={inlineVideoUploading}
+                        onClick={handleInlineVideoUpload}
+                        className="w-full py-2.5 rounded-xl bg-[#0F766E] hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span>제{currentLectureNo}강 영상 즉시 적용하기</span>
+                        <span>
+                          {inlineVideoUploading
+                            ? "동영상 서버 저장 중..."
+                            : `제${safeCurrentNo}강 영상 즉시 적용하기`}
+                        </span>
                       </button>
                     </div>
 
-                    {/* Right: Upload Course Material File */}
+                    {/* Right: Upload Course Material (File OR Link URL) */}
                     <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-black/10 space-y-3 flex flex-col justify-between">
-                      <div className="space-y-3">
-                        <div className="text-xs font-extrabold text-slate-800 dark:text-white">
-                          2. 이 과정의 강의 자료(교안·기출 파일) 추가 업로드
+                      <div className="space-y-2.5">
+                        <div className="text-xs font-extrabold text-slate-800 dark:text-white flex items-center justify-between gap-2">
+                          <span>2. 강의 자료실(교안·기출) 추가</span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setInlineMaterialType("file")}
+                              className={`px-2 py-1 rounded text-[11px] font-extrabold ${
+                                inlineMaterialType === "file"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-500"
+                              }`}
+                            >
+                              파일 업로드
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineMaterialType("url")}
+                              className={`px-2 py-1 rounded text-[11px] font-extrabold ${
+                                inlineMaterialType === "url"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-500"
+                              }`}
+                            >
+                              링크(URL)
+                            </button>
+                          </div>
                         </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select
+                            value={inlineMaterialCategory}
+                            onChange={(e) =>
+                              setInlineMaterialCategory(
+                                e.target.value as NonNullable<
+                                  UploadedCourseMaterial["category"]
+                                >
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-[11px] font-bold"
+                          >
+                            <option value="교안 PDF">교안 PDF</option>
+                            <option value="기출문제">기출문제</option>
+                            <option value="실습·워크북">실습·워크북</option>
+                            <option value="참고 링크">참고 링크</option>
+                          </select>
+                          <select
+                            value={inlineMaterialScope}
+                            onChange={(e) =>
+                              setInlineMaterialScope(
+                                e.target.value as "course" | "lecture"
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-[11px] font-bold"
+                          >
+                            <option value="course">과정 전체 공통</option>
+                            <option value="lecture">
+                              제{safeCurrentNo}강 전용
+                            </option>
+                          </select>
+                        </div>
+
                         <input
                           type="text"
                           value={inlineMaterialTitle}
@@ -1180,205 +1890,831 @@ export default function ServicePagesView({
                           placeholder="자료명 (예: 제1~20강 통합 핵심교안 PDF)"
                           className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-xs"
                         />
-                        <input
-                          type="file"
-                          accept=".pdf,.doc,.docx,.ppt,.pptx,.hwp,.zip,.xlsx"
-                          onChange={(e) =>
-                            setInlineMaterialFile(e.target.files?.[0] || null)
-                          }
-                          className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-extrabold file:bg-emerald-500/15 file:text-emerald-700"
-                        />
+
+                        {inlineMaterialType === "file" ? (
+                          <div key="inline-mat-file-wrap" className="space-y-1">
+                            <input
+                              key="inline-mat-file"
+                              ref={inlineMaterialFileRef}
+                              type="file"
+                              accept=".pdf,.doc,.docx,.ppt,.pptx,.hwp,.hwpx,.zip,.xlsx,.xls,.txt,.png,.jpg,.jpeg"
+                              onChange={(e) =>
+                                setInlineMaterialFile(
+                                  e.target.files?.[0] || null
+                                )
+                              }
+                              className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-extrabold file:bg-emerald-500/15 file:text-emerald-700"
+                            />
+                            {inlineMaterialFile && (
+                              <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                                선택됨: {inlineMaterialFile.name}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <input
+                            key="inline-mat-url"
+                            type="url"
+                            value={inlineMaterialUrl}
+                            onChange={(e) =>
+                              setInlineMaterialUrl(e.target.value)
+                            }
+                            placeholder="구글 드라이브 공유링크 또는 PDF URL 입력"
+                            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 text-xs font-mono"
+                          />
+                        )}
                       </div>
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!inlineMaterialFile) return;
-                          const fUrl = URL.createObjectURL(inlineMaterialFile);
-                          const sizeMB = (
-                            inlineMaterialFile.size /
-                            (1024 * 1024)
-                          ).toFixed(2);
-                          onSaveMaterial({
-                            id: `MAT-${Date.now()}`,
-                            courseId: selectedCourse.id,
-                            title:
-                              inlineMaterialTitle.trim() ||
-                              inlineMaterialFile.name,
-                            fileName: inlineMaterialFile.name,
-                            fileSize: `${sizeMB} MB`,
-                            fileUrl: fUrl,
-                            uploadedAt: new Date().toLocaleDateString("ko-KR"),
-                          });
-                          setInlineMaterialTitle("");
-                          setInlineMaterialFile(null);
-                          setInlineAdminMsg(
-                            "✓ 강의 자료 파일이 우측 강의 자료실에 등록되었습니다!"
-                          );
-                          setTimeout(() => setInlineAdminMsg(""), 3000);
-                        }}
-                        className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                        disabled={inlineMaterialUploading}
+                        onClick={handleInlineMaterialUpload}
+                        className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                       >
                         <FileText className="w-3.5 h-3.5" />
-                        <span>강의 자료 파일 업로드하기</span>
+                        <span>
+                          {inlineMaterialUploading
+                            ? "강의 자료 저장 중..."
+                            : inlineMaterialType === "file"
+                            ? "강의 자료 파일 업로드하기"
+                            : "강의 자료 링크 등록하기"}
+                        </span>
                       </button>
                     </div>
                   </div>
 
                   {inlineAdminMsg && (
-                    <p className="text-xs font-extrabold text-emerald-600">
-                      {inlineAdminMsg}
+                    <p
+                      className={`text-xs font-extrabold p-2.5 rounded-xl ${
+                        inlineAdminMsg.type === "ok"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {inlineAdminMsg.text}
                     </p>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Right: 20-Lecture Episode List & Uploaded Course Materials */}
+            {/* Right: Uploaded Course Materials & Editable Lecture Syllabus */}
             <div className="lg:col-span-4 space-y-4">
-              {/* Uploaded Course Materials Box */}
+              {/* Uploaded Course Materials Box (With Direct Admin Upload & Edit!) */}
               <div className="bento-card p-5 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <FileText className="w-4 h-4 text-[#0F766E] dark:text-[#10B981]" />
                     <span>강의 자료실 (교안 · 기출문제)</span>
                   </h3>
-                  <span className="text-[11px] font-bold text-emerald-600">
-                    무료 다운로드
-                  </span>
-                </div>
-
-                <div className="space-y-2">
-                  {/* Default Course Textbook PDF */}
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-black/5 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                        [{selectedCourse.title}] 표준 핵심 요약 교안.pdf
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        기본 제공 교안 · 4.2 MB
-                      </div>
-                    </div>
+                  {user?.isAdmin ? (
                     <button
                       type="button"
                       onClick={() =>
-                        alert(
-                          `[${selectedCourse.title}] 표준 핵심 요약 교안(PDF) 다운로드를 시작합니다.`
-                        )
+                        setShowMaterialPanelUploader((prev) => !prev)
                       }
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0F766E]/10 text-[#0F766E] dark:text-emerald-300 font-extrabold text-[11px] shrink-0 inline-flex items-center gap-1"
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors ${
+                        showMaterialPanelUploader
+                          ? "bg-slate-800 text-white"
+                          : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm"
+                      }`}
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>받기</span>
+                      {showMaterialPanelUploader ? (
+                        <>
+                          <X className="w-3 h-3" />
+                          <span>닫기</span>
+                        </>
+                      ) : (
+                        <>
+                          <FolderUp className="w-3.5 h-3.5" />
+                          <span>자료 올리기</span>
+                        </>
+                      )}
                     </button>
-                  </div>
+                  ) : (
+                    <span className="text-[11px] font-bold text-emerald-600">
+                      무료 다운로드
+                    </span>
+                  )}
+                </div>
 
-                  {/* Admin Uploaded Custom Materials */}
-                  {courseMaterials.map((mat) => (
-                    <div
-                      key={mat.id}
-                      className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-xs"
+                {/* Direct Inline Material Uploader inside Material Room */}
+                {user?.isAdmin && showMaterialPanelUploader && (
+                  <form
+                    onSubmit={handlePanelMaterialUpload}
+                    className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-500/30 space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-extrabold text-emerald-900 dark:text-emerald-300 text-[11px]">
+                        새 강의 자료 등록
+                      </span>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPanelMatType("file")}
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                            panelMatType === "file"
+                              ? "bg-emerald-600 text-white"
+                              : "bg-white dark:bg-slate-800 text-slate-600"
+                          }`}
+                        >
+                          파일 업로드
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPanelMatType("url")}
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                            panelMatType === "url"
+                              ? "bg-emerald-600 text-white"
+                              : "bg-white dark:bg-slate-800 text-slate-600"
+                          }`}
+                        >
+                          링크(URL)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        value={panelMatCategory}
+                        onChange={(e) =>
+                          setPanelMatCategory(
+                            e.target.value as NonNullable<
+                              UploadedCourseMaterial["category"]
+                            >
+                          )
+                        }
+                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px] font-bold"
+                      >
+                        <option value="교안 PDF">교안 PDF</option>
+                        <option value="기출문제">기출문제</option>
+                        <option value="실습·워크북">실습·워크북</option>
+                        <option value="참고 링크">참고 링크</option>
+                      </select>
+                      <select
+                        value={panelMatScope}
+                        onChange={(e) =>
+                          setPanelMatScope(
+                            e.target.value as "course" | "lecture"
+                          )
+                        }
+                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px] font-bold"
+                      >
+                        <option value="course">과정 전체 공통</option>
+                        <option value="lecture">제{safeCurrentNo}강 전용</option>
+                      </select>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={panelMatTitle}
+                      onChange={(e) => setPanelMatTitle(e.target.value)}
+                      placeholder="자료 제목 (예: 핵심 요약 교안 / 기출문제)"
+                      className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-xs"
+                    />
+
+                    {panelMatType === "file" ? (
+                      <input
+                        key="panel-mat-file"
+                        ref={panelMatFileRef}
+                        type="file"
+                        accept=".pdf,.doc,.docx,.ppt,.pptx,.hwp,.hwpx,.zip,.xlsx,.xls,.txt,.png,.jpg,.jpeg"
+                        onChange={(e) =>
+                          setPanelMatFile(e.target.files?.[0] || null)
+                        }
+                        className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-extrabold file:bg-emerald-600 file:text-white"
+                      />
+                    ) : (
+                      <input
+                        key="panel-mat-url"
+                        type="url"
+                        value={panelMatUrl}
+                        onChange={(e) => setPanelMatUrl(e.target.value)}
+                        placeholder="구글 드라이브 공유링크 또는 파일 URL"
+                        className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-xs font-mono"
+                      />
+                    )}
+
+                    {panelMatMsg && (
+                      <p
+                        className={`text-[11px] font-extrabold ${
+                          panelMatMsg.type === "ok"
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {panelMatMsg.text}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={panelMatUploading}
+                      className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1"
                     >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {panelMatUploading
+                          ? "저장 중..."
+                          : "자료실에 즉시 등록"}
+                      </span>
+                    </button>
+                  </form>
+                )}
+
+                <div className="space-y-2">
+                  {/* Default Course Textbook (Working Download + Real Delete Button!) */}
+                  {!selectedCourse.hideDefaultMaterial && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-black/5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <div className="font-extrabold text-emerald-950 dark:text-emerald-200 truncate">
-                          {mat.title}
+                        <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                          [{selectedCourse.title}] 표준 핵심 요약 교안
                         </div>
-                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400 truncate">
-                          {mat.fileName} ({mat.fileSize}) · {mat.uploadedAt}
+                        <div className="text-[10px] text-slate-400">
+                          기본 제공 커리큘럼 요약 교안 (.txt)
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <a
-                          href={mat.fileUrl}
-                          download={mat.fileName}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px] inline-flex items-center gap-1"
+                        <button
+                          type="button"
+                          onClick={handleDownloadDefaultGuide}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0F766E]/10 hover:bg-[#0F766E]/20 text-[#0F766E] dark:text-emerald-300 font-extrabold text-[11px] inline-flex items-center gap-1"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>다운로드</span>
-                        </a>
+                          <span>받기</span>
+                        </button>
                         {user?.isAdmin && (
                           <button
                             type="button"
-                            onClick={() => onDeleteMaterial(mat.id)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                            title="자료 삭제"
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  "기본 샘플 교안을 강의 자료실에서 삭제하시겠습니까?"
+                                )
+                              ) {
+                                onSaveCourse(
+                                  {
+                                    ...selectedCourse,
+                                    hideDefaultMaterial: true,
+                                  },
+                                  false
+                                );
+                              }
+                            }}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                            title="기본 샘플 교안 삭제"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
                     </div>
-                  ))}
+                  )}
+
+                  {/* Admin Uploaded Custom Materials */}
+                  {courseMaterials.map((mat) => {
+                    const normalized = normalizeExternalMaterialUrl(mat.fileUrl);
+                    const isEditingThis = editingMaterialId === mat.id;
+
+                    if (isEditingThis && user?.isAdmin) {
+                      return (
+                        <div
+                          key={mat.id}
+                          className="p-3 rounded-xl bg-amber-50/80 dark:bg-slate-800 border border-amber-400/50 space-y-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-amber-800 dark:text-amber-300 text-[11px]">
+                              자료 정보 수정
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingMaterialId(null)}
+                              className="text-slate-400 hover:text-slate-700"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={editMatTitle}
+                            onChange={(e) => setEditMatTitle(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-xs font-bold"
+                            placeholder="자료 제목"
+                          />
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <select
+                              value={editMatCategory}
+                              onChange={(e) =>
+                                setEditMatCategory(
+                                  e.target.value as NonNullable<
+                                    UploadedCourseMaterial["category"]
+                                  >
+                                )
+                              }
+                              className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px] font-bold"
+                            >
+                              <option value="교안 PDF">교안 PDF</option>
+                              <option value="기출문제">기출문제</option>
+                              <option value="실습·워크북">실습·워크북</option>
+                              <option value="참고 링크">참고 링크</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateMaterial({
+                                  ...mat,
+                                  title: editMatTitle.trim() || mat.title,
+                                  category: editMatCategory,
+                                  fileUrl:
+                                    mat.sourceType === "url" && editMatUrl.trim()
+                                      ? editMatUrl.trim()
+                                      : mat.fileUrl,
+                                });
+                                setEditingMaterialId(null);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
+                            >
+                              <Save className="w-3 h-3" />
+                              <span>저장</span>
+                            </button>
+                          </div>
+                          {mat.sourceType === "url" && (
+                            <input
+                              type="url"
+                              value={editMatUrl}
+                              onChange={(e) => setEditMatUrl(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px] font-mono"
+                              placeholder="링크 URL"
+                            />
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={mat.id}
+                        className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 mb-0.5">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 text-[10px] font-extrabold">
+                              {mat.category || "교안 자료"}
+                            </span>
+                            {mat.lectureNo && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#0F766E]/15 text-[#0F766E] dark:text-emerald-300 text-[10px] font-extrabold">
+                                제{mat.lectureNo}강
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-extrabold text-emerald-950 dark:text-emerald-200 truncate">
+                            {mat.title}
+                          </div>
+                          <div className="text-[10px] text-emerald-700 dark:text-emerald-400 truncate">
+                            {mat.fileName} ({mat.fileSize}) · {mat.uploadedAt}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {normalized.isExternal ? (
+                            <a
+                              href={normalized.viewUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>열기</span>
+                            </a>
+                          ) : (
+                            <a
+                              href={normalized.downloadUrl}
+                              download={mat.fileName}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>받기</span>
+                            </a>
+                          )}
+                          {user?.isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMaterialId(mat.id);
+                                  setEditMatTitle(mat.title);
+                                  setEditMatUrl(mat.fileUrl);
+                                  setEditMatCategory(mat.category || "교안 PDF");
+                                }}
+                                className="p-1.5 text-slate-600 hover:text-[#0F766E] hover:bg-white rounded-lg"
+                                title="자료 수정"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirm(`"${mat.title}" 자료를 삭제하시겠습니까?`)) {
+                                    onDeleteMaterial(mat.id);
+                                  }
+                                }}
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                                title="자료 삭제"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {courseMaterials.length === 0 &&
+                    selectedCourse.hideDefaultMaterial && (
+                      <p className="text-xs text-slate-400 text-center py-3">
+                        등록된 강의 자료가 없습니다.
+                      </p>
+                    )}
                 </div>
               </div>
 
-              {/* 20-Lecture Episode List */}
-              <div className="bento-card p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                    전 차시 강의 목차 (총 20강)
-                  </h3>
-                  <span className="text-[11px] font-bold text-slate-400">
-                    클릭 시 재생
-                  </span>
+              {/* Editable Lecture Syllabus List */}
+              <div className="bento-card p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      전 차시 강의 목차 (총 {lectures.length}강)
+                    </h3>
+                    {totalVideoTimeLabel && (
+                      <span className="text-[11px] font-bold text-[#0F766E] dark:text-emerald-400">
+                        총 등록 영상시간: {totalVideoTimeLabel} (자동 합산)
+                      </span>
+                    )}
+                  </div>
+                  {user?.isAdmin ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleAddLecture}
+                        className="px-2.5 py-1 rounded-lg bg-[#0F766E]/10 hover:bg-[#0F766E]/20 text-[#0F766E] dark:text-emerald-300 text-[11px] font-extrabold inline-flex items-center gap-1"
+                        title="새 차시 추가"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>차시 추가</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingSyllabus((prev) => !prev);
+                          if (isEditingSyllabus) setEditingLectureNo(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors ${
+                          isEditingSyllabus
+                            ? "bg-amber-500 text-slate-950"
+                            : "bg-slate-900 hover:bg-slate-700 text-white"
+                        }`}
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{isEditingSyllabus ? "편집 완료" : "목차 편집"}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-bold text-slate-400">
+                      클릭 시 재생
+                    </span>
+                  )}
                 </div>
 
-                <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
-                  {Array.from({ length: 20 }, (_, i) => i + 1).map((lecNo) => {
+                {/* Admin Syllabus Toolbar when in edit mode */}
+                {user?.isAdmin && isEditingSyllabus && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-amber-900 dark:text-amber-300">
+                      목차 편집 모드 (각 차시 제목·시간·순서 수정 가능)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {onOpenAdminModal && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAdminModal("lecture-manager")}
+                          className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-black/10 font-bold text-slate-700 dark:text-slate-200 hover:text-[#0F766E]"
+                        >
+                          일괄 편집
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleResetSyllabus}
+                        className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-black/10 font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 hover:text-rose-600"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>초기화</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {syllabusNotice && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300">
+                    {syllabusNotice}
+                  </div>
+                )}
+
+                <div className="space-y-1.5 max-h-[430px] overflow-y-auto pr-1 pb-24">
+                  {lectures.map((lec, idx) => {
+                    const lecNo = lec.lectureNo;
                     const isDone = completedLectures.includes(lecNo);
-                    const isCurrent = currentLectureNo === lecNo;
+                    const isCurrent = safeCurrentNo === lecNo;
                     const customVid = uploadedVideos.find(
                       (v) =>
                         v.courseId === selectedCourse.id &&
                         v.lectureNo === lecNo
                     );
+                    const autoDuration = getEffectiveLectureDuration(lec);
+                    const isEditingRow =
+                      user?.isAdmin && editingLectureNo === lecNo;
+
+                    if (isEditingRow) {
+                      return (
+                        <div
+                          key={`edit-${lecNo}`}
+                          className="p-3 rounded-xl bg-amber-50/90 dark:bg-slate-800 border-2 border-amber-500/60 space-y-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-amber-900 dark:text-amber-300">
+                              제{lecNo}강 목차 수정
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingLectureNo(null)}
+                              className="p-1 text-slate-400 hover:text-slate-700"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={editLecTitle}
+                            onChange={(e) => setEditLecTitle(e.target.value)}
+                            placeholder="강의 제목 입력"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/15 text-xs font-extrabold"
+                          />
+                          <input
+                            type="text"
+                            value={editLecSubtitle}
+                            onChange={(e) => setEditLecSubtitle(e.target.value)}
+                            placeholder="학습 내용 요약 / 부제 (선택)"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px]"
+                          />
+                          <div className="grid grid-cols-2 gap-1.5 items-center">
+                            <input
+                              type="text"
+                              value={editLecWeek}
+                              onChange={(e) => setEditLecWeek(e.target.value)}
+                              placeholder="주차 (예: 1주차)"
+                              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-black/10 text-[11px]"
+                            />
+                            <div className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900/70 border border-black/5 text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                              ⏱ {autoDuration || "영상 등록 시 자동계산"}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between pt-1">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editLecFreeSample}
+                                onChange={(e) =>
+                                  setEditLecFreeSample(e.target.checked)
+                                }
+                                className="accent-[#0F766E]"
+                              />
+                              <span>무료샘플 표기</span>
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingLectureNo(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold"
+                              >
+                                취소
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCommitLectureEdit}
+                                className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-teal-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1"
+                              >
+                                <Save className="w-3 h-3" />
+                                <span>저장</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     return (
-                      <button
-                        key={lecNo}
-                        type="button"
-                        onClick={() => {
-                          setCurrentLectureNo(lecNo);
-                          if (!completedLectures.includes(lecNo)) {
-                            setCompletedLectures((prev) => [...prev, lecNo]);
-                          }
-                        }}
+                      <div
+                        key={`lec-${lecNo}-${lec.title.slice(0, 16)}`}
                         className={`w-full p-2.5 rounded-xl border text-left text-xs flex items-center justify-between gap-2 transition-all ${
                           isCurrent
                             ? "bg-[#0F766E] text-white border-[#0F766E] font-extrabold"
                             : "bg-slate-50 dark:bg-slate-800/60 border-black/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100"
                         }`}
                       >
-                        <div className="min-w-0">
-                          <span className="truncate block">
-                            제{lecNo}강.{" "}
-                            {customVid
-                              ? customVid.title
-                              : `${selectedCourse.title} 실무 핵심 (${lecNo}차시)`}
-                          </span>
-                          {customVid && (
-                            <span
-                              className={`text-[10px] font-bold ${
-                                isCurrent
-                                  ? "text-emerald-200"
-                                  : "text-emerald-600 dark:text-emerald-400"
-                              }`}
-                            >
-                              ★ 관리자 업로드 영상 등록됨
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentLectureNo(lecNo);
+                            if (!completedLectures.includes(lecNo)) {
+                              setCompletedLectures((prev) => [...prev, lecNo]);
+                            }
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate block">
+                              제{lecNo}강. {lec.title}
                             </span>
+                            {lec.isFreeSample && (
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-black shrink-0 ${
+                                  isCurrent
+                                    ? "bg-white/20 text-white"
+                                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                }`}
+                              >
+                                샘플
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className={`text-[10px] mt-0.5 flex items-center gap-2 ${
+                              isCurrent
+                                ? "text-emerald-100"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            {lec.weekLabel && <span>{lec.weekLabel}</span>}
+                            <span>
+                              {autoDuration
+                                ? `⏱ ${autoDuration}`
+                                : customVid
+                                ? "⏱ 재생 시 자동계산"
+                                : "영상 미등록"}
+                            </span>
+                            {customVid && (
+                              <span
+                                className={`font-bold ${
+                                  isCurrent
+                                    ? "text-emerald-200"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }`}
+                              >
+                                ★ 영상등록됨
+                              </span>
+                            )}
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {user?.isAdmin && isEditingSyllabus ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleMoveLectureTo(idx, 0);
+                                }}
+                                disabled={idx === 0}
+                                className={`p-1 rounded disabled:opacity-25 ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-white"
+                                    : "hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                }`}
+                                title="맨 위로 한 번에 이동"
+                              >
+                                <ChevronsUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleMoveLectureTo(idx, idx - 1);
+                                }}
+                                disabled={idx === 0}
+                                className={`p-1 rounded disabled:opacity-25 ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-white"
+                                    : "hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                }`}
+                                title="한 칸 위로 이동"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleMoveLectureTo(idx, idx + 1);
+                                }}
+                                disabled={idx === lectures.length - 1}
+                                className={`p-1 rounded disabled:opacity-25 ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-white"
+                                    : "hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                }`}
+                                title="한 칸 아래로 이동"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleMoveLectureTo(idx, lectures.length - 1);
+                                }}
+                                disabled={idx === lectures.length - 1}
+                                className={`p-1 rounded disabled:opacity-25 ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-white"
+                                    : "hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                }`}
+                                title="맨 아래로 한 번에 이동"
+                              >
+                                <ChevronsDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  startEditLecture(lec);
+                                }}
+                                className={`p-1 rounded ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-white"
+                                    : "hover:bg-emerald-100 text-[#0F766E]"
+                                }`}
+                                title="차시 수정"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleDeleteLecture(lecNo);
+                                }}
+                                className={`p-1 rounded ${
+                                  isCurrent
+                                    ? "hover:bg-white/20 text-rose-200"
+                                    : "hover:bg-rose-100 text-rose-500"
+                                }`}
+                                title="차시 삭제"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {user?.isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditLecture(lec)}
+                                  className={`p-1 rounded transition-colors ${
+                                    isCurrent
+                                      ? "hover:bg-white/20 text-emerald-100"
+                                      : "hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-[#0F766E]"
+                                  }`}
+                                  title={`제${lecNo}강 제목·내용 수정`}
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                  isCurrent
+                                    ? "bg-white text-[#0F766E]"
+                                    : isDone
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-slate-200 dark:bg-slate-700 text-slate-600"
+                                }`}
+                              >
+                                {isCurrent
+                                  ? "재생중"
+                                  : isDone
+                                  ? "수강완료"
+                                  : "수강하기"}
+                              </span>
+                            </>
                           )}
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                            isCurrent
-                              ? "bg-white text-[#0F766E]"
-                              : isDone
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-slate-200 dark:bg-slate-700 text-slate-600"
-                          }`}
-                        >
-                          {isCurrent ? "재생중" : isDone ? "수강완료" : "수강하기"}
-                        </span>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1405,50 +2741,278 @@ export default function ServicePagesView({
                     [{selectedCourse.title}] 자격검정 시험 응시
                   </h2>
                 </div>
-                <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-extrabold">
-                  <Clock className="w-4 h-4 text-[#10B981]" />
-                  <span>남은 시험시간: 58분 40초</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {user?.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExamDraftQuestions(selectedCourse.sampleQuestions);
+                        setIsEditingExam((prev) => !prev);
+                        setExamEditorMsg("");
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                        isEditingExam
+                          ? "bg-amber-500 text-slate-950"
+                          : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                      }`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>
+                        {isEditingExam
+                          ? "문항 편집 닫기"
+                          : "최고관리자: 시험 문항 편집"}
+                      </span>
+                    </button>
+                  )}
+                  <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-extrabold">
+                    <Clock className="w-4 h-4 text-[#10B981]" />
+                    <span>남은 시험시간: 58분 40초</span>
+                  </div>
                 </div>
               </div>
 
+              {/* Admin Inline CBT Exam Editor */}
+              {user?.isAdmin && isEditingExam && (
+                <div className="my-6 p-5 rounded-2xl bg-amber-50/70 dark:bg-slate-800/80 border-2 border-amber-500/40 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300 block">
+                        최고관리자 전용 · CBT 출제 문항 관리
+                      </span>
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                        [{selectedCourse.title}] 시험 문항 편집 (총 {examDraftQuestions.length}문항 · 합격기준 {siteSettings.passScore}점)
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextNo = examDraftQuestions.length + 1;
+                          setExamDraftQuestions((prev) => [
+                            ...prev,
+                            {
+                              no: nextNo,
+                              question: `${selectedCourse.title} 관련 신규 출제 문항 ${nextNo}`,
+                              options: [
+                                "보기 1 내용을 입력하세요",
+                                "보기 2 내용을 입력하세요",
+                                "보기 3 내용을 입력하세요",
+                                "보기 4 내용을 입력하세요",
+                              ],
+                              correctIndex: 0,
+                              explanation: "정답 해설을 입력하세요.",
+                            },
+                          ]);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-extrabold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>문항 추가</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const normalized = examDraftQuestions.map((q, idx) => ({
+                            ...q,
+                            no: idx + 1,
+                          }));
+                          onSaveCourse(
+                            {
+                              ...selectedCourse,
+                              sampleQuestions: normalized,
+                            },
+                            false
+                          );
+                          setExamEditorMsg(
+                            `✓ 총 ${normalized.length}개 시험 문항이 저장되어 즉시 시험장에 반영되었습니다!`
+                          );
+                          setTimeout(() => setExamEditorMsg(""), 3500);
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>변경사항 저장</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {examEditorMsg && (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold">
+                      {examEditorMsg}
+                    </div>
+                  )}
+
+                  <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                    {examDraftQuestions.map((q, qIdx) => (
+                      <div
+                        key={qIdx}
+                        className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-black/10 space-y-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-[#0F766E] dark:text-emerald-400">
+                            문항 {qIdx + 1}
+                          </span>
+                          {examDraftQuestions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExamDraftQuestions((prev) =>
+                                  prev
+                                    .filter((_, i) => i !== qIdx)
+                                    .map((item, idx) => ({
+                                      ...item,
+                                      no: idx + 1,
+                                    }))
+                                )
+                              }
+                              className="text-rose-500 hover:underline font-bold inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>문항 삭제</span>
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={q.question}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setExamDraftQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === qIdx ? { ...item, question: val } : item
+                              )
+                            );
+                          }}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10 font-bold"
+                          placeholder="문제 지문 입력"
+                        />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {q.options.map((opt, oIdx) => (
+                            <div key={oIdx} className="flex items-center gap-1.5">
+                              <input
+                                type="radio"
+                                name={`edit-correct-${qIdx}`}
+                                checked={q.correctIndex === oIdx}
+                                onChange={() =>
+                                  setExamDraftQuestions((prev) =>
+                                    prev.map((item, i) =>
+                                      i === qIdx
+                                        ? { ...item, correctIndex: oIdx }
+                                        : item
+                                    )
+                                  )
+                                }
+                                title="정답으로 지정"
+                                className="accent-[#0F766E]"
+                              />
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setExamDraftQuestions((prev) =>
+                                    prev.map((item, i) =>
+                                      i === qIdx
+                                        ? {
+                                            ...item,
+                                            options: item.options.map(
+                                              (o, oi) =>
+                                                oi === oIdx ? val : o
+                                            ),
+                                          }
+                                        : item
+                                    )
+                                  );
+                                }}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-black/10"
+                                placeholder={`보기 ${oIdx + 1}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={q.explanation}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setExamDraftQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === qIdx ? { ...item, explanation: val } : item
+                              )
+                            );
+                          }}
+                          className="w-full px-3 py-1.5 rounded-lg bg-emerald-50/60 dark:bg-slate-800 border border-emerald-500/20"
+                          placeholder="정답 해설 입력"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Exam Result Banner (If Submitted) */}
-              {examSubmitted && (
-                <div className="my-6 p-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-xl space-y-4">
+              {examSubmitted && (() => {
+                const isPassed = examScore >= siteSettings.passScore;
+                return (
+                <div
+                  className={`my-6 p-6 rounded-2xl text-white shadow-xl space-y-4 ${
+                    isPassed
+                      ? "bg-gradient-to-r from-emerald-600 to-teal-600"
+                      : "bg-gradient-to-r from-rose-600 to-amber-600"
+                  }`}
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <span className="px-2.5 py-1 rounded-full bg-white/20 text-xs font-extrabold">
                         자동 채점 완료 · PQI {selectedCourse.pqiNumber}
                       </span>
                       <h3 className="text-2xl font-black mt-2">
-                        축하합니다! {examScore}점으로 최종 [합격] 하셨습니다!
+                        {isPassed
+                          ? `축하합니다! ${examScore}점으로 최종 [합격] 하셨습니다!`
+                          : `${examScore}점으로 합격 기준(${siteSettings.passScore}점)에 미달했습니다.`}
                       </h3>
-                      <p className="text-xs sm:text-sm text-emerald-100 mt-1">
-                        합격 기준(60점 이상)을 충족하여 지금 즉시 상장형·카드형 자격증 및 디지털 오픈배지 발급 신청이 가능합니다.
+                      <p className="text-xs sm:text-sm text-white/90 mt-1">
+                        {isPassed
+                          ? `합격 기준(${siteSettings.passScore}점 이상)을 충족하여 지금 즉시 상장형·카드형 자격증 및 디지털 오픈배지 발급 신청이 가능합니다.`
+                          : "채움자격개발원은 불합격 시 추가 비용 없이 즉시 무료 재시험 응시가 가능합니다. 아래 해설을 확인 후 다시 도전해 주세요!"}
                       </p>
                     </div>
-                    <div className="text-center p-4 rounded-2xl bg-white text-emerald-900 shrink-0">
+                    <div className="text-center p-4 rounded-2xl bg-white text-slate-900 shrink-0">
                       <span className="text-xs font-bold block">최종 득점</span>
                       <span className="text-3xl font-black">{examScore}점</span>
                     </div>
                   </div>
                   <div className="pt-2 flex flex-wrap gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onNavigatePage("issuance")}
-                      className="px-5 py-3 rounded-xl bg-white text-emerald-950 text-xs sm:text-sm font-extrabold shadow hover:bg-emerald-50"
-                    >
-                      합격 자격증 발급신청 바로가기 →
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigatePage("reviews")}
-                      className="px-4 py-3 rounded-xl bg-emerald-800/60 text-white text-xs sm:text-sm font-bold hover:bg-emerald-800"
-                    >
-                      합격후기 남기러 가기
-                    </button>
+                    {isPassed ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onNavigatePage("issuance")}
+                          className="px-5 py-3 rounded-xl bg-white text-emerald-950 text-xs sm:text-sm font-extrabold shadow hover:bg-emerald-50"
+                        >
+                          합격 자격증 발급신청 바로가기 →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigatePage("reviews")}
+                          className="px-4 py-3 rounded-xl bg-emerald-800/60 text-white text-xs sm:text-sm font-bold hover:bg-emerald-800"
+                        >
+                          합격후기 남기러 가기
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setExamSubmitted(false)}
+                        className="px-5 py-3 rounded-xl bg-white text-rose-700 text-xs sm:text-sm font-extrabold shadow hover:bg-rose-50"
+                      >
+                        무료 재시험 다시 응시하기 →
+                      </button>
+                    )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* Questions List */}
               <div className="mt-6 space-y-6">
@@ -1585,6 +3149,66 @@ export default function ServicePagesView({
                             ({item.trackingNumber})
                           </span>
                         </div>
+                        {user?.isAdmin && (
+                          <div className="pt-2 flex flex-wrap items-center gap-2 text-xs">
+                            <select
+                              value={item.status}
+                              onChange={(e) => {
+                                const nextStatus = e.target
+                                  .value as AdminIssuanceRecord["status"];
+                                onUpdateIssuanceHistory((prev) =>
+                                  prev.map((r) =>
+                                    r.id === item.id
+                                      ? { ...r, status: nextStatus }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-[#0F766E]/30 font-bold text-[11px]"
+                            >
+                              <option value="자격심사 중">자격심사 중</option>
+                              <option value="금박압인 제작 및 우체국 등기 발송준비">
+                                금박압인 제작 및 우체국 등기 발송준비
+                              </option>
+                              <option value="우체국 등기 발송완료">
+                                우체국 등기 발송완료
+                              </option>
+                              <option value="자격심사 완료 · 발급 승인">
+                                자격심사 완료 · 발급 승인
+                              </option>
+                            </select>
+                            <input
+                              type="text"
+                              value={item.trackingNumber}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                onUpdateIssuanceHistory((prev) =>
+                                  prev.map((r) =>
+                                    r.id === item.id
+                                      ? { ...r, trackingNumber: val }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-black/10 font-mono text-[11px] w-56"
+                              placeholder="등기 송장번호 입력"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm("이 발급 내역을 삭제하시겠습니까?")) {
+                                  onUpdateIssuanceHistory((prev) =>
+                                    prev.filter((r) => r.id !== item.id)
+                                  );
+                                }
+                              }}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                              title="발급내역 삭제"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1670,7 +3294,7 @@ export default function ServicePagesView({
                     rating: 5.0,
                     date: "2026.11.26",
                   };
-                  setReviewsList((prev) => [created, ...prev]);
+                  onUpdateReviews((prev) => [created, ...prev]);
                   setNewReviewQuote("");
                   setReviewPosted(true);
                   setTimeout(() => setReviewPosted(false), 3000);
@@ -1764,7 +3388,25 @@ export default function ServicePagesView({
 
                   <div className="pt-3 border-t border-black/5 flex items-center justify-between text-[11px] font-bold text-slate-400">
                     <span>{rev.highlightBadge}</span>
-                    <span>작성일: {rev.date}</span>
+                    <div className="flex items-center gap-2">
+                      <span>작성일: {rev.date}</span>
+                      {user?.isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm("이 합격후기를 삭제하시겠습니까?")) {
+                              onUpdateReviews((prev) =>
+                                prev.filter((r) => r.id !== rev.id)
+                              );
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 font-extrabold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>삭제</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1817,15 +3459,17 @@ export default function ServicePagesView({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!inquiryTitle.trim()) return;
-                    setInquiries((prev) => [
+                    onUpdateInquiries((prev) => [
                       {
-                        id: `INQ-${prev.length + 101}`,
+                        id: `INQ-${Date.now().toString().slice(-4)}`,
                         category: inquiryCategory,
                         courseTitle: selectedCourse.title,
+                        authorName: user?.name || applicantName,
                         title: inquiryTitle,
-                        date: "2026.11.26 (방금 전)",
-                        status: "답변완료 (AI·학사팀 즉시답변)",
-                        answer: `안녕하세요, 채움자격개발원 학사지원팀입니다. 문의하신 [${selectedCourse.title}] (${inquiryCategory}) 건은 정상 확인되었으며, 수강생님의 강의실 및 발급내역에 즉시 반영 처리되었습니다. 추가 문의는 대표번호 1544-0000으로 연락 주시면 친절히 안내해 드리겠습니다.`,
+                        content: inquiryContent,
+                        date: new Date().toLocaleDateString("ko-KR"),
+                        status: "답변대기",
+                        answer: `문의가 정상 접수되었습니다. 채움자격개발원 학사지원팀에서 확인 후 신속히 답변드리겠습니다. (대표번호: ${siteSettings.phone})`,
                       },
                       ...prev,
                     ]);
@@ -1898,12 +3542,92 @@ export default function ServicePagesView({
                     <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
                       Q. {inq.title}
                     </h4>
-                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-black/5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                      <strong className="text-[#0F766E] dark:text-emerald-400">
-                        [채움자격개발원 전담 답변]
-                      </strong>{" "}
-                      {inq.answer}
-                    </div>
+                    {inq.content && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {inq.content}
+                      </p>
+                    )}
+                    {user?.isAdmin && replyingInquiryId === inq.id ? (
+                      <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-slate-900 border border-amber-400/50 space-y-2 text-xs">
+                        <span className="font-extrabold text-amber-800 dark:text-amber-300 block">
+                          최고관리자 공식 답변 작성/수정
+                        </span>
+                        <textarea
+                          rows={3}
+                          value={replyDraftText}
+                          onChange={(e) => setReplyDraftText(e.target.value)}
+                          className="w-full p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-black/10 text-xs"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setReplyingInquiryId(null)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 font-bold"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateInquiries((prev) =>
+                                prev.map((item) =>
+                                  item.id === inq.id
+                                    ? {
+                                        ...item,
+                                        answer: replyDraftText.trim() || item.answer,
+                                        status: "답변완료",
+                                      }
+                                    : item
+                                )
+                              );
+                              setReplyingInquiryId(null);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white font-extrabold inline-flex items-center gap-1"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>답변 저장</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-black/5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed flex flex-col gap-2">
+                        <div>
+                          <strong className="text-[#0F766E] dark:text-emerald-400">
+                            [채움자격개발원 전담 답변]
+                          </strong>{" "}
+                          {inq.answer}
+                        </div>
+                        {user?.isAdmin && (
+                          <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-black/5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyingInquiryId(inq.id);
+                                setReplyDraftText(inq.answer);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#0F766E]/10 text-[#0F766E] dark:text-emerald-300 text-[11px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>답변 수정</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm("이 1:1 문의를 삭제하시겠습니까?")) {
+                                  onUpdateInquiries((prev) =>
+                                    prev.filter((item) => item.id !== inq.id)
+                                  );
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 text-[11px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>삭제</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1950,7 +3674,7 @@ export default function ServicePagesView({
                 </div>
 
                 <div className="space-y-2.5">
-                  {CERTIFICATES.filter(
+                  {courses.filter(
                     (c) =>
                       c.ageRecommend === counselAge ||
                       c.ageRecommend === "전 연령 추천"
@@ -2005,7 +3729,7 @@ export default function ServicePagesView({
                       전문 교육플래너 1:1 학습·진로 상담 예약
                     </h3>
                     <p className="text-xs text-slate-500">
-                      대표 상담전화: 1544-0000 (평일 09:00 ~ 18:00)
+                      대표 상담전화: {siteSettings.phone} ({siteSettings.operatingHours})
                     </p>
                   </div>
                 </div>

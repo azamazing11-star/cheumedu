@@ -30,6 +30,7 @@ import {
   CategoryType,
   CertificateCourse,
   NOTICE_ITEMS,
+  NoticeItem,
   SERVICE_MENUS,
   ServicePageType,
 } from "@/data/certificates";
@@ -52,6 +53,8 @@ interface CourseCatalogSectionProps {
   isAdmin?: boolean;
   onAdminEditCourse?: (course: CertificateCourse) => void;
   onAdminAddCourse?: () => void;
+  notices?: NoticeItem[];
+  onAdminManageNotices?: () => void;
 }
 
 export default function CourseCatalogSection({
@@ -66,8 +69,11 @@ export default function CourseCatalogSection({
   isAdmin,
   onAdminEditCourse,
   onAdminAddCourse,
+  notices = NOTICE_ITEMS,
+  onAdminManageNotices,
 }: CourseCatalogSectionProps) {
   const [selectedAgeFilter, setSelectedAgeFilter] = useState<string>("전체");
+  const [expandedNoticeId, setExpandedNoticeId] = useState<string | null>(null);
   const [openCostIds, setOpenCostIds] = useState<Record<string, boolean>>({
     "senior-brain-training-1": true,
     "senior-healthy-walking-1": true,
@@ -449,51 +455,76 @@ export default function CourseCatalogSection({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 border-t border-black/[0.06] dark:border-white/10">
         {/* Official Notices */}
         <div className="lg:col-span-7 bento-card p-6 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bell className="w-5 h-5 text-[#0F766E] dark:text-[#10B981]" />
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
                 채움자격개발원 공지사항 및 학사 안내
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                onSelectCourseAndGoToPage(courses[0] || ageFilteredCourses[0], "inquiry")
-              }
-              className="text-xs font-extrabold text-[#0F766E] dark:text-emerald-400 hover:underline"
-            >
-              고객센터 전체보기 →
-            </button>
+            <div className="flex items-center gap-2">
+              {isAdmin && onAdminManageNotices && (
+                <button
+                  type="button"
+                  onClick={onAdminManageNotices}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-[#0F766E] text-white text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>공지 관리</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectCourseAndGoToPage(courses[0] || ageFilteredCourses[0], "inquiry")
+                }
+                className="text-xs font-extrabold text-[#0F766E] dark:text-emerald-400 hover:underline"
+              >
+                고객센터 전체보기 →
+              </button>
+            </div>
           </div>
 
           <div className="divide-y divide-black/[0.06] dark:divide-white/10">
-            {NOTICE_ITEMS.map((notice) => (
-              <div
-                key={notice.id}
-                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
-                      notice.tag === "필독"
-                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                        : notice.tag === "장학공지"
-                        ? "bg-[#0F766E]/15 text-[#0F766E] dark:text-emerald-300"
-                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    }`}
+            {notices.map((notice) => {
+              const isExpanded = expandedNoticeId === notice.id;
+              return (
+                <div key={notice.id} className="py-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedNoticeId(isExpanded ? null : notice.id)
+                    }
+                    className="w-full text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2 group"
                   >
-                    {notice.tag}
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
-                    {notice.title}
-                  </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                          notice.tag === "필독"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : notice.tag === "장학공지"
+                            ? "bg-[#0F766E]/15 text-[#0F766E] dark:text-emerald-300"
+                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        }`}
+                      >
+                        {notice.tag}
+                      </span>
+                      <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 group-hover:text-[#0F766E] dark:group-hover:text-emerald-400 truncate">
+                        {notice.title}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-400 font-mono shrink-0">
+                      {notice.date}
+                    </span>
+                  </button>
+                  {isExpanded && (
+                    <div className="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {notice.content}
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs text-slate-400 font-mono shrink-0">
-                  {notice.date}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
